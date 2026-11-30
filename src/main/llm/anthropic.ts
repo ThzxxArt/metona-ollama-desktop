@@ -19,6 +19,13 @@ import { OllamaRequestError } from '../ollama/errors.js';
 import { providerFetch, providerJson } from './transport.js';
 import { readSse } from './sse.js';
 import {
+  ANTHROPIC_STRUCTURED_TOOL_NAME,
+  buildAnthropicStructuredOutput,
+  stringifyStructuredToolInput,
+  type AnthropicStructuredOutputPlan,
+} from './structured-output.js';
+import type { ProviderAdapter } from './provider.js';
+import {
   inferProviderCapabilities,
   isRecord,
   normalizeMessages,
@@ -30,6 +37,7 @@ import {
 } from './shared.js';
 
 const SERVICE = 'Anthropic 兼容接口';
+const providerContextLengths = new Map<string, number>();
 
 interface AnthropicUsage {
   input_tokens?: number;
@@ -46,7 +54,8 @@ interface AnthropicResponse {
 }
 
 function authHeaders(): Record<string, string> {
-  return providerHeaders('anthropic', getOllamaSecretStore().get('anthropic'));
+  const settings = loadOllamaSettings();
+  return providerHeaders('anthropic', getOllamaSecretStore().get('anthropic'), settings.anthropicAuthMode);
 }
 
 function serviceOptions(signal?: AbortSignal) {
@@ -70,11 +79,17 @@ function usageFields(usage: AnthropicUsage | undefined): Partial<OllamaStreamChu
   };
 }
 
-function buildPayload(body: OllamaChatRequestBody, stream: boolean): Record<string, unknown> {
+function buildPayload(
+  body: OllamaChatRequestBody,
+  stream: boolean,
+  structured: AnthropicStructuredOutputPlan,
+): Record<string, unknown> {
   const settings = loadOllamaSettings();
   const converted = toAnthropicMessages(normalizeMessages(body.messages));
-  const system = [body.system, converted.system].filter((part): part is string => Boolean(part)).join('\n\n');
-  const tools = toAnthropicTools(body.tools);
+  const system = [body.system, converted.system, structured.promptSuffix]
+    .filter((part): part is string => Boolean(part))
+    .join('\n\n');
+  const tools = structured.forced && structured.tool ? [structured.tool] : toAnthropicTools(body.tools);
   const maxTokens = settings.maxOutputTokens || DEFAULT_MAX_OUTPUT_TOKENS;
   const thinkLevel = body.think === true ? 'medium' : typeof body.think === 'string' ? body.think : '';
   const thinkingBudgets: Record<string, number> = { low: 1024, medium: 2048, high: 4096, max: 8192 };
@@ -88,18 +103,21 @@ function buildPayload(body: OllamaChatRequestBody, stream: boolean): Record<stri
     stream,
     ...(system && { system }),
     ...(tools?.length && { tools }),
+    ...(structured.toolChoice && { tool_choice: structured.toolChoice }),
     ...(thinkingBudget >= 1024 ? { thinking: { type: 'enabled', budget_tokens: thinkingBudget } } : {}),
   };
 }
 
-function parseToolCalls(content: unknown[] | undefined): NormalizedToolCall[] {
+function parseToolCalls(content: unknown[] | undefined, excludeStructured: boolean): NormalizedToolCall[] {
   if (!content?.length) return [];
   const out: NormalizedToolCall[] = [];
   for (const block of content) {
     if (!isRecord(block) || block.type !== 'tool_use') continue;
     if (typeof block.name !== 'string' || !block.name) continue;
+    if (excludeStructured && block.name === ANTHROPIC_STRUCTURED_TOOL_NAME) continue;
     out.push({
       type: 'function',
+      ...(typeof block.id === 'string' && block.id && { id: block.id }),
       function: {
         name: block.name,
         arguments: isRecord(block.input) ? block.input : {},
@@ -109,7 +127,23 @@ function parseToolCalls(content: unknown[] | undefined): NormalizedToolCall[] {
   return out;
 }
 
-function toOllamaResponse(body: OllamaChatRequestBody, data: AnthropicResponse): OllamaStreamChunk {
+function extractStructuredContent(
+  content: unknown[] | undefined,
+  structured: AnthropicStructuredOutputPlan,
+): string | null {
+  if (!structured.forced || !content?.length) return null;
+  for (const block of content) {
+    if (!isRecord(block) || block.type !== 'tool_use' || block.name !== ANTHROPIC_STRUCTURED_TOOL_NAME) continue;
+    return stringifyStructuredToolInput(block.input);
+  }
+  return null;
+}
+
+function toOllamaResponse(
+  body: OllamaChatRequestBody,
+  data: AnthropicResponse,
+  structured: AnthropicStructuredOutputPlan,
+): OllamaStreamChunk {
   let content = '';
   let thinking = '';
   if (Array.isArray(data.content)) {
@@ -119,19 +153,29 @@ function toOllamaResponse(body: OllamaChatRequestBody, data: AnthropicResponse):
       if (block.type === 'thinking' && typeof block.thinking === 'string') thinking += block.thinking;
     }
   }
-  const toolCalls = parseToolCalls(data.content);
+  const structuredContent = extractStructuredContent(data.content, structured);
+  const toolCalls = parseToolCalls(data.content, structured.forced);
   return {
     model: data.model || body.model,
     message: {
       role: 'assistant',
-      content,
+      content: structuredContent ?? content,
       ...(thinking && { thinking }),
       ...(toolCalls.length > 0 && { tool_calls: toolCalls }),
     },
     done: true,
-    done_reason: mapStopReason(data.stop_reason),
+    done_reason: structuredContent !== null ? 'stop' : mapStopReason(data.stop_reason),
     ...usageFields(data.usage),
   };
+}
+
+function readContextLength(item: Record<string, unknown>): number | undefined {
+  for (const key of ['context_length', 'context_window']) {
+    const raw = item[key];
+    const value = typeof raw === 'number' ? raw : typeof raw === 'string' ? Number(raw) : Number.NaN;
+    if (Number.isFinite(value) && value > 0) return Math.round(value);
+  }
+  return undefined;
 }
 
 export async function listModels(): Promise<OllamaModelsResponse> {
@@ -142,11 +186,15 @@ export async function listModels(): Promise<OllamaModelsResponse> {
     { method: 'GET', headers: authHeaders() },
     serviceOptions(),
   );
-  const models = Array.isArray(data.data)
-    ? data.data
-        .map((item) => (isRecord(item) && typeof item.id === 'string' ? { name: item.id } : null))
-        .filter((item): item is { name: string } => item !== null)
-    : [];
+  const models: Array<{ name: string }> = [];
+  if (Array.isArray(data.data)) {
+    for (const item of data.data) {
+      if (!isRecord(item) || typeof item.id !== 'string') continue;
+      const contextLength = readContextLength(item);
+      if (contextLength !== undefined) providerContextLengths.set(item.id, contextLength);
+      models.push({ name: item.id });
+    }
+  }
   return { models };
 }
 
@@ -170,28 +218,30 @@ export async function testConnection(): Promise<OllamaTestResult> {
 }
 
 export async function showModel(model: string): Promise<OllamaShowResponse> {
-  const settings = loadOllamaSettings();
+  // /v1/models 不保证返回上下文长度；只使用服务端真实返回值，不把用户设置伪造成模型上限。
+  const contextLength = providerContextLengths.get(model);
   return {
     capabilities: inferProviderCapabilities(model),
-    model_info: { 'provider.context_length': settings.contextLength },
+    model_info: contextLength !== undefined ? { 'provider.context_length': contextLength } : {},
   };
 }
 
-export async function chat(body: OllamaChatRequestBody, signal?: AbortSignal): Promise<unknown> {
+export async function chat(body: OllamaChatRequestBody, signal?: AbortSignal): Promise<OllamaStreamChunk> {
   const settings = loadOllamaSettings();
   const url = buildProviderApiUrl(settings.anthropicUrl, '/messages');
+  const structured = buildAnthropicStructuredOutput(body.format, Boolean(toAnthropicTools(body.tools)?.length));
   const data = await providerJson<AnthropicResponse>(
     url,
     {
       method: 'POST',
       headers: authHeaders(),
-      body: JSON.stringify(buildPayload(body, false)),
+      body: JSON.stringify(buildPayload(body, false, structured)),
       signal,
     },
     serviceOptions(signal),
   );
   if (data.error?.message) throw new OllamaRequestError(data.error.message, 'server');
-  return toOllamaResponse(body, data);
+  return toOllamaResponse(body, data, structured);
 }
 
 export async function chatStream(
@@ -202,12 +252,13 @@ export async function chatStream(
   if (signal?.aborted) return;
   const settings = loadOllamaSettings();
   const url = buildProviderApiUrl(settings.anthropicUrl, '/messages');
+  const structured = buildAnthropicStructuredOutput(body.format, Boolean(toAnthropicTools(body.tools)?.length));
   const response = await providerFetch(
     url,
     {
       method: 'POST',
       headers: authHeaders(),
-      body: JSON.stringify(buildPayload(body, true)),
+      body: JSON.stringify(buildPayload(body, true, structured)),
       signal,
     },
     serviceOptions(signal),
@@ -221,6 +272,10 @@ export async function chatStream(
   }
 
   const tools = new Map<number, ToolAccumulator>();
+  let structuredIndex: number | null = null;
+  let structuredInitial: unknown;
+  let structuredPartial = '';
+  let bufferedText = '';
   let finishReason = '';
   let inputTokens: number | undefined;
   let outputTokens: number | undefined;
@@ -230,24 +285,40 @@ export async function chatStream(
   const emitDone = (): void => {
     if (emitted) return;
     emitted = true;
-    const parsedCalls: NormalizedToolCall[] = [...tools.entries()]
-      .sort(([a], [b]) => a - b)
-      .map(([, entry]) => ({
-        type: 'function' as const,
-        function: {
-          name: entry.name,
-          arguments: entry.partialJson ? parseToolArguments(entry.partialJson) : entry.initialInput,
-        },
-      }))
-      .filter((call) => call.function.name);
+    let content: string | undefined;
+    if (structured.forced) {
+      // 强制内部工具：message_stop 时把 input_json_delta 累积成最终 JSON。
+      let parsed: string | null = null;
+      if (structuredPartial) {
+        parsed = stringifyStructuredToolInput(structuredPartial);
+      } else if (structuredInitial !== undefined) {
+        parsed = stringifyStructuredToolInput(structuredInitial);
+      }
+      // 解析失败或服务端忽略 tool_choice 时回退到文本内容。
+      content = parsed ?? bufferedText;
+    }
+    const parsedCalls: NormalizedToolCall[] = structured.forced
+      ? []
+      : [...tools.entries()]
+          .sort(([a], [b]) => a - b)
+          .map(([, entry]) => ({
+            type: 'function' as const,
+            ...(entry.id && { id: entry.id }),
+            function: {
+              name: entry.name,
+              arguments: entry.partialJson ? parseToolArguments(entry.partialJson) : entry.initialInput,
+            },
+          }))
+          .filter((call) => call.function.name);
     onChunk({
       model: body.model,
       message: {
         role: 'assistant',
+        ...(content !== undefined && { content }),
         ...(parsedCalls.length > 0 && { tool_calls: parsedCalls }),
       },
       done: true,
-      done_reason: mapStopReason(finishReason),
+      done_reason: structured.forced ? 'stop' : mapStopReason(finishReason),
       ...usageFields({
         input_tokens: inputTokens,
         output_tokens: outputTokens,
@@ -285,6 +356,11 @@ export async function chatStream(
         const index = typeof parsed.index === 'number' ? parsed.index : 0;
         const block = isRecord(parsed.content_block) ? parsed.content_block : null;
         if (block?.type === 'tool_use') {
+          if (structured.forced && block.name === ANTHROPIC_STRUCTURED_TOOL_NAME) {
+            structuredIndex = index;
+            structuredInitial = block.input;
+            return;
+          }
           tools.set(index, {
             id: typeof block.id === 'string' ? block.id : '',
             name: typeof block.name === 'string' ? block.name : '',
@@ -298,13 +374,18 @@ export async function chatStream(
         const delta = isRecord(parsed.delta) ? parsed.delta : null;
         if (!delta) return;
         if (delta.type === 'text_delta' && typeof delta.text === 'string' && delta.text) {
-          onChunk({ message: { role: 'assistant', content: delta.text } });
+          if (structured.forced) bufferedText += delta.text;
+          else onChunk({ message: { role: 'assistant', content: delta.text } });
         } else if (delta.type === 'thinking_delta' && typeof delta.thinking === 'string' && delta.thinking) {
           onChunk({ message: { role: 'assistant', thinking: delta.thinking } });
         } else if (delta.type === 'input_json_delta' && typeof delta.partial_json === 'string') {
           const index = typeof parsed.index === 'number' ? parsed.index : 0;
-          const entry = tools.get(index);
-          if (entry) entry.partialJson += delta.partial_json;
+          if (structuredIndex !== null && index === structuredIndex) {
+            structuredPartial += delta.partial_json;
+          } else {
+            const entry = tools.get(index);
+            if (entry) entry.partialJson += delta.partial_json;
+          }
         }
         return;
       }
@@ -326,3 +407,12 @@ export async function chatStream(
 export async function embed(_model: string, _input: string): Promise<OllamaEmbedResponse> {
   throw new OllamaRequestError('Anthropic 兼容接口不提供 embeddings 接口，将回退关键词记忆检索', 'not-found');
 }
+
+export const anthropicAdapter: ProviderAdapter = {
+  listModels,
+  testConnection,
+  showModel,
+  embed,
+  chat,
+  chatStream,
+};

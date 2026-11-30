@@ -5,10 +5,12 @@
  * - 模型能力推断与认证头
  */
 
-import type { LlmProvider } from '../../shared/contracts/ollama.js';
+import type { AnthropicAuthMode, LlmProvider } from '../../shared/contracts/ollama.js';
 
 export interface NormalizedToolCall {
   type?: 'function';
+  /** 服务端返回的真实调用 ID；旧 DB 数据可能没有 */
+  id?: string;
   function: {
     name: string;
     arguments: unknown;
@@ -22,6 +24,8 @@ export interface NormalizedMessage {
   thinking?: string;
   tool_calls?: NormalizedToolCall[];
   tool_name?: string;
+  /** 工具结果对应 assistant.tool_calls[].id；旧 DB 数据可能没有 */
+  tool_call_id?: string;
 }
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
@@ -46,6 +50,7 @@ function parseToolCall(value: unknown): NormalizedToolCall | null {
   if (!isRecord(fn) || typeof fn.name !== 'string' || !fn.name) return null;
   return {
     type: 'function',
+    ...(typeof value.id === 'string' && value.id && { id: value.id }),
     function: { name: fn.name, arguments: fn.arguments },
   };
 }
@@ -70,6 +75,7 @@ export function normalizeMessages(raw: unknown[]): NormalizedMessage[] {
       ...(typeof item.thinking === 'string' && item.thinking && { thinking: item.thinking }),
       ...(toolCalls?.length && { tool_calls: toolCalls }),
       ...(typeof item.tool_name === 'string' && item.tool_name && { tool_name: item.tool_name }),
+      ...(typeof item.tool_call_id === 'string' && item.tool_call_id && { tool_call_id: item.tool_call_id }),
     });
   }
   return out;
@@ -118,8 +124,28 @@ interface PendingToolId {
 }
 
 /**
+ * 工具结果配对：优先真实 tool_call_id，其次同名未消费调用，最后按顺序。
+ * 旧 DB JSON 没有 ID 时仍能按名称/顺序配对。
+ */
+function takePendingTool(
+  pending: PendingToolId[],
+  toolCallId: string | undefined,
+  toolName: string | undefined,
+): PendingToolId | undefined {
+  if (toolCallId) {
+    const index = pending.findIndex((entry) => entry.id === toolCallId);
+    if (index >= 0) return pending.splice(index, 1)[0];
+  }
+  if (toolName) {
+    const index = pending.findIndex((entry) => entry.name === toolName);
+    if (index >= 0) return pending.splice(index, 1)[0];
+  }
+  return pending.splice(0, 1)[0];
+}
+
+/**
  * 将 Ollama 风格历史转换为 OpenAI Chat Completions 消息。
- * Ollama 的 tool 消息只有 tool_name，没有 tool_call_id；这里按顺序补齐。
+ * 服务端返回的真实 tool_call id 优先；缺失时才生成 call_N。
  */
 export function toOpenAIMessages(messages: NormalizedMessage[]): OpenAIMessage[] {
   const out: OpenAIMessage[] = [];
@@ -135,7 +161,7 @@ export function toOpenAIMessages(messages: NormalizedMessage[]): OpenAIMessage[]
     if (message.role === 'assistant') {
       const toolCalls: OpenAIToolCall[] = (message.tool_calls ?? []).map((call) => {
         counter += 1;
-        const id = `call_${counter}`;
+        const id = call.id || `call_${counter}`;
         pending.push({ id, name: call.function.name });
         return {
           id,
@@ -155,12 +181,10 @@ export function toOpenAIMessages(messages: NormalizedMessage[]): OpenAIMessage[]
     }
 
     if (message.role === 'tool') {
-      let index = pending.findIndex((entry) => entry.name === message.tool_name);
-      if (index < 0) index = 0;
-      const pendingTool = pending.splice(index, 1)[0];
+      const pendingTool = takePendingTool(pending, message.tool_call_id, message.tool_name);
       out.push({
         role: 'tool',
-        tool_call_id: pendingTool?.id ?? `call_${++counter}`,
+        tool_call_id: pendingTool?.id ?? message.tool_call_id ?? `call_${++counter}`,
         content: message.content,
       });
       continue;
@@ -229,7 +253,7 @@ export function toAnthropicMessages(messages: NormalizedMessage[]): AnthropicReq
       if (message.content) blocks.push({ type: 'text', text: message.content });
       for (const call of message.tool_calls ?? []) {
         counter += 1;
-        const id = `call_${counter}`;
+        const id = call.id || `call_${counter}`;
         pending.push({ id, name: call.function.name });
         blocks.push({
           type: 'tool_use',
@@ -243,10 +267,8 @@ export function toAnthropicMessages(messages: NormalizedMessage[]): AnthropicReq
     }
 
     if (message.role === 'tool') {
-      let index = pending.findIndex((entry) => entry.name === message.tool_name);
-      if (index < 0) index = 0;
-      const pendingTool = pending.splice(index, 1)[0];
-      const toolUseId = pendingTool?.id ?? `call_${++counter}`;
+      const pendingTool = takePendingTool(pending, message.tool_call_id, message.tool_name);
+      const toolUseId = pendingTool?.id ?? message.tool_call_id ?? `call_${++counter}`;
       pushAnthropicMessage(out, 'user', [{ type: 'tool_result', tool_use_id: toolUseId, content: message.content }]);
       continue;
     }
@@ -295,15 +317,19 @@ export function inferProviderCapabilities(_model: string): string[] {
   return ['completion', 'tools', 'vision', 'thinking'];
 }
 
-export function providerHeaders(provider: LlmProvider, apiKey: string | null): Record<string, string> {
+export function providerHeaders(
+  provider: LlmProvider,
+  apiKey: string | null,
+  anthropicAuthMode: AnthropicAuthMode = 'x-api-key',
+): Record<string, string> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   const key = String(apiKey || '').trim();
   if (!key) return headers;
   if (provider === 'anthropic') {
-    headers['x-api-key'] = key;
+    // 官方 Anthropic 默认 x-api-key；自建 Bearer 网关可按设置切换，不再无条件双发。
+    if (anthropicAuthMode !== 'bearer') headers['x-api-key'] = key;
     headers['anthropic-version'] = '2023-06-01';
-    // 兼容部分只接受 Bearer 的 Anthropic 协议网关
-    headers.Authorization = `Bearer ${key}`;
+    if (anthropicAuthMode !== 'x-api-key') headers.Authorization = `Bearer ${key}`;
   } else {
     headers.Authorization = `Bearer ${key}`;
   }

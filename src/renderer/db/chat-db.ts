@@ -6,7 +6,11 @@
 import type { ChatSession, ChatFile, ChatMessage } from '../types.js';
 
 /** 消息级视频元数据（_videos 字段结构） */
-interface VideoMeta { fileName: string; frameCount: number; duration: number }
+interface VideoMeta {
+  fileName: string;
+  frameCount: number;
+  duration: number;
+}
 
 /** 桌面端 DB 桥接 */
 function dbBridge() {
@@ -29,6 +33,9 @@ export class ChatDB {
   // 0.17.2：按会话追踪 + 差量删除——/undo、/retry、/compress 裁剪掉的消息
   // 同步从 SQLite 删除，防止重载后"复活"或新旧消息交织。
   private _savedIdsBySession = new Map<string, Set<string>>();
+  // 0.18.5：记录已落库行的指纹。已存在 ID 的消息内容/Token 统计变化时，
+  // 仍通过 saveMessagesBatch 的 ON CONFLICT 更新，不再被差量逻辑跳过。
+  private _savedRowsBySession = new Map<string, Map<string, string>>();
 
   /** 会话消息的持久化 ID（确定性：时间戳+角色+索引，同一消息跨次保存 ID 不变） */
   private _messageRowId(sessionId: string, msg: ChatMessage, index: number): string {
@@ -48,19 +55,25 @@ export class ChatDB {
       tool_name: null,
       attachments: JSON.stringify({
         ...(msg.files?.length && { files: msg.files }),
-        ...((msg as { _videos?: VideoMeta[] })._videos?.length && { videos: (msg as { _videos?: VideoMeta[] })._videos }),
+        ...((msg as { _videos?: VideoMeta[] })._videos?.length && {
+          videos: (msg as { _videos?: VideoMeta[] })._videos,
+        }),
         ...(msg.compressed && { compressed: true }),
       }),
       eval_count: msg.eval_count || null,
       prompt_eval_count: msg.prompt_eval_count || null,
       prompt_eval_cached_count: msg.prompt_eval_cached_count || null,
       total_duration: msg.total_duration || null,
-      created_at: msg.timestamp
+      created_at: msg.timestamp,
     };
   }
 
   /** 解析 attachments JSON（容错） */
-  private _parseAttachments(raw: string | null): { files?: ChatFile[]; videos?: Array<{ fileName: string; frameCount: number; duration: number }>; compressed?: boolean } {
+  private _parseAttachments(raw: string | null): {
+    files?: ChatFile[];
+    videos?: Array<{ fileName: string; frameCount: number; duration: number }>;
+    compressed?: boolean;
+  } {
     try {
       const a = JSON.parse(raw || '{}');
       return { files: a.files, videos: a.videos, compressed: a.compressed === true };
@@ -84,7 +97,7 @@ export class ChatDB {
       toolCalls: r.tool_calls ? JSON.parse(r.tool_calls as string) : undefined,
       ...(att.compressed && { compressed: true as const }),
       ...(att.files?.length && { files: att.files }),
-      ...(att.videos?.length && { _videos: att.videos })
+      ...(att.videos?.length && { _videos: att.videos }),
     };
   }
 
@@ -97,49 +110,74 @@ export class ChatDB {
       parent_id: null,
       status: 'active',
       created_at: session.createdAt,
-      updated_at: session.updatedAt
+      updated_at: session.updatedAt,
     };
     await dbBridge().saveSession(row);
 
-    // ── 差量同步：插入新增消息 + 删除被裁剪的消息 ──
+    // ── 差量同步：插入新增/变更消息 + 删除被裁剪的消息 ──
     let saved = this._savedIdsBySession.get(session.id);
     if (!saved) {
       saved = new Set(await dbBridge().getMessageIds(session.id));
+      this._savedIdsBySession.set(session.id, saved);
+    }
+    let fingerprints = this._savedRowsBySession.get(session.id);
+    if (!fingerprints) {
+      fingerprints = new Map();
+      this._savedRowsBySession.set(session.id, fingerprints);
     }
 
     const currentIds: string[] = [];
-    const newMsgs: Array<Record<string, unknown>> = [];
+    const changedRows: Array<Record<string, unknown>> = [];
+    const changedFingerprints = new Map<string, string>();
     for (let mi = 0; mi < session.messages.length; mi++) {
       const msg = session.messages[mi];
       const msgId = this._messageRowId(session.id, msg, mi);
+      const rowData = this._messageToRow(session.id, msg, mi);
+      const fingerprint = JSON.stringify(rowData);
       currentIds.push(msgId);
-      if (saved.has(msgId)) continue;
-      newMsgs.push(this._messageToRow(session.id, msg, mi));
+      // 已有且未变化的消息跳过；ID 相同但内容/统计变化的走 upsert。
+      if (saved.has(msgId) && fingerprints.get(msgId) === fingerprint) continue;
+      changedRows.push(rowData);
+      changedFingerprints.set(msgId, fingerprint);
     }
 
     const currentIdSet = new Set(currentIds);
-    const removedIds = [...saved].filter(id => !currentIdSet.has(id));
+    const removedIds = [...saved].filter((id) => !currentIdSet.has(id));
     let deleteOk = true;
     if (removedIds.length > 0) {
       const delResult = await dbBridge().deleteMessages(session.id, removedIds);
       deleteOk = !delResult || delResult.success !== false;
     }
-    if (newMsgs.length > 0) {
-      await dbBridge().saveMessagesBatch(newMsgs as never[]);
+    let saveOk = true;
+    if (changedRows.length > 0) {
+      const saveResult = await dbBridge().saveMessagesBatch(changedRows as never[]);
+      saveOk = !saveResult || saveResult.success !== false;
     }
 
-    if (deleteOk) {
-      this._savedIdsBySession.set(session.id, currentIdSet);
-    } else {
-      const retrySet = new Set(currentIdSet);
-      for (const id of removedIds) retrySet.add(id);
-      this._savedIdsBySession.set(session.id, retrySet);
+    // 更新落库指纹：只有成功写入的行才记录；删除失败时保留旧 ID 以便下次重试。
+    if (saveOk) {
+      for (const [id, fp] of changedFingerprints) fingerprints.set(id, fp);
     }
+    for (const id of removedIds) fingerprints.delete(id);
+
+    const nextSaved = new Set<string>();
+    for (const id of currentIds) {
+      if (changedFingerprints.has(id)) {
+        if (saveOk) nextSaved.add(id);
+      } else {
+        nextSaved.add(id);
+      }
+    }
+    if (!deleteOk) {
+      for (const id of removedIds) nextSaved.add(id);
+    }
+    this._savedIdsBySession.set(session.id, nextSaved);
     return session.id;
   }
 
   resetSavedMsgTracking(): void {
     this._savedIdsBySession.clear();
+    this._savedRowsBySession.clear();
   }
 
   async getSession(id: string): Promise<ChatSession | null> {
@@ -150,9 +188,9 @@ export class ChatDB {
       id: row.id,
       title: row.title,
       model: row.model,
-      messages: msgRows.map(r => this._rowToMessage(r as unknown as Record<string, unknown>)),
+      messages: msgRows.map((r) => this._rowToMessage(r as unknown as Record<string, unknown>)),
       createdAt: row.created_at,
-      updatedAt: row.updated_at
+      updatedAt: row.updated_at,
     };
   }
 
@@ -170,20 +208,26 @@ export class ChatDB {
         id: row.id,
         title: row.title,
         model: row.model,
-        messages: msgRows.map(r => this._rowToMessage(r)),
+        messages: msgRows.map((r) => this._rowToMessage(r)),
         createdAt: row.created_at,
-        updatedAt: row.updated_at
+        updatedAt: row.updated_at,
       });
     }
     sessions.sort((a, b) => b.updatedAt - a.updatedAt);
     return sessions;
   }
 
-  async listSessionSummaries(): Promise<Array<{ id: string; title: string; model: string; created_at: number; updated_at: number; message_count: number }>> {
+  async listSessionSummaries(): Promise<
+    Array<{ id: string; title: string; model: string; created_at: number; updated_at: number; message_count: number }>
+  > {
     return dbBridge().getSessionSummaries();
   }
 
-  async searchSessions(query: string): Promise<Array<{ id: string; title: string; model: string; created_at: number; updated_at: number; message_count: number }>> {
+  async searchSessions(
+    query: string,
+  ): Promise<
+    Array<{ id: string; title: string; model: string; created_at: number; updated_at: number; message_count: number }>
+  > {
     return dbBridge().searchSessions(query);
   }
 
@@ -197,30 +241,43 @@ export class ChatDB {
 
   async importSessions(sessions: ChatSession[]): Promise<{ imported: number; skipped: number }> {
     const data = {
-      sessions: sessions.map(s => ({
-        id: s.id, title: s.title, model: s.model, system_prompt: null,
-        parent_id: null, status: 'active', created_at: s.createdAt, updated_at: s.updatedAt
+      sessions: sessions.map((s) => ({
+        id: s.id,
+        title: s.title,
+        model: s.model,
+        system_prompt: null,
+        parent_id: null,
+        status: 'active',
+        created_at: s.createdAt,
+        updated_at: s.updatedAt,
       })),
-      messages: sessions.flatMap(s => s.messages.map((m, mi) => ({
-        id: `${s.id}_${m.timestamp}_${m.role}_${mi}`,
-        session_id: s.id, role: m.role, content: m.content || null,
-        thinking: m.think || null,
-        images: m.images?.length ? JSON.stringify(m.images) : null,
-        tool_calls: m.toolCalls?.length ? JSON.stringify(m.toolCalls) : null,
-        tool_name: null,
-        attachments: JSON.stringify({
-          ...(m.files?.length && { files: m.files }),
-          ...((m as { _videos?: VideoMeta[] })._videos?.length && { videos: (m as { _videos?: VideoMeta[] })._videos }),
-          ...(m.compressed && { compressed: true }),
-        }),
-        eval_count: m.eval_count || null,
-        prompt_eval_count: m.prompt_eval_count || null,
-        prompt_eval_cached_count: m.prompt_eval_cached_count || null,
-        total_duration: m.total_duration || null, created_at: m.timestamp
-      }))),
+      messages: sessions.flatMap((s) =>
+        s.messages.map((m, mi) => ({
+          id: `${s.id}_${m.timestamp}_${m.role}_${mi}`,
+          session_id: s.id,
+          role: m.role,
+          content: m.content || null,
+          thinking: m.think || null,
+          images: m.images?.length ? JSON.stringify(m.images) : null,
+          tool_calls: m.toolCalls?.length ? JSON.stringify(m.toolCalls) : null,
+          tool_name: null,
+          attachments: JSON.stringify({
+            ...(m.files?.length && { files: m.files }),
+            ...((m as { _videos?: VideoMeta[] })._videos?.length && {
+              videos: (m as { _videos?: VideoMeta[] })._videos,
+            }),
+            ...(m.compressed && { compressed: true }),
+          }),
+          eval_count: m.eval_count || null,
+          prompt_eval_count: m.prompt_eval_count || null,
+          prompt_eval_cached_count: m.prompt_eval_cached_count || null,
+          total_duration: m.total_duration || null,
+          created_at: m.timestamp,
+        })),
+      ),
       memories: [],
       settings: [],
-      exportedAt: Date.now()
+      exportedAt: Date.now(),
     };
     return dbBridge().importSessions(data);
   }

@@ -305,7 +305,14 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
             ],
             description: 'Git action to perform.',
           },
-          path: { type: 'string', description: 'Repository path. Defaults to workspace.' },
+          path: {
+            type: 'string',
+            description: 'Repository path (also clone destination for backward compatibility). Defaults to workspace.',
+          },
+          destination: {
+            type: 'string',
+            description: 'Clone destination. When provided, path is used as the repository path for non-clone actions.',
+          },
           files: { type: 'array', items: { type: 'string' }, description: 'Files for add/diff/checkout.' },
           message: { type: 'string', description: 'Commit message for commit action.' },
           branch: { type: 'string', description: 'Branch name for branch/checkout/merge.' },
@@ -390,7 +397,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
         'Search the web with auto-fetch. Always use this when the user asks for information, news, facts, or current data. Never rely on training data or past conversation results — call this tool every time the user asks to search. Set fetch_top to auto-fetch full page content from the top N results.',
       parameters: {
         type: 'object',
-        required: ['query', 'fetch_top'],
+        required: ['query'],
         properties: {
           query: { type: 'string', description: 'The search query. Be specific and concise for best results.' },
           max_results: { type: 'integer', description: 'Maximum number of results to return. Default: 30, max: 30.' },

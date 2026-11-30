@@ -22,8 +22,8 @@ afterEach(() => {
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
 
-describe('数据库破坏性升级边界', () => {
-  it('旧库 user_version=0 时删除并创建全新 0.18 库', async () => {
+describe('数据库版本兼容边界', () => {
+  it('旧库 user_version=0 时先备份为 legacy-0-* 再创建全新 0.18 库', async () => {
     const dbPath = path.join(tmpDir, 'metona.db');
     const old = new DatabaseSync(dbPath);
     old.exec('CREATE TABLE old_stuff(id INTEGER); PRAGMA user_version = 0;');
@@ -32,13 +32,20 @@ describe('数据库破坏性升级边界', () => {
     const mod = await import('../src/main/db/sqlite.js');
     await mod.initDatabase();
 
+    const files = fs.readdirSync(tmpDir);
+    const backupName = files.find((f) => f.startsWith('metona.db.legacy-0-'));
+    expect(backupName).toBeTruthy();
+    const backup = new DatabaseSync(path.join(tmpDir, backupName!), { readOnly: true });
+    expect(backup.prepare("SELECT name FROM sqlite_master WHERE name='old_stuff'").all()).toHaveLength(1);
+    backup.close();
+
     const db = new DatabaseSync(dbPath, { readOnly: true });
     expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(180);
     expect(db.prepare("SELECT name FROM sqlite_master WHERE name='old_stuff'").all()).toHaveLength(0);
     db.close();
   });
 
-  it('marker 存在但旧库 user_version=0 时仍删除，不绕过版本校验', async () => {
+  it('marker 存在但旧库 user_version=0 时仍备份，不绕过版本校验', async () => {
     const dbPath = path.join(tmpDir, 'metona.db');
     fs.writeFileSync(path.join(tmpDir, 'metona-0.18.schema'), 'schema=180\n');
     const old = new DatabaseSync(dbPath);
@@ -48,6 +55,7 @@ describe('数据库破坏性升级边界', () => {
     const mod = await import('../src/main/db/sqlite.js');
     await mod.initDatabase();
 
+    expect(fs.readdirSync(tmpDir).some((f) => f.startsWith('metona.db.legacy-0-'))).toBe(true);
     const db = new DatabaseSync(dbPath, { readOnly: true });
     expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(180);
     expect(db.prepare("SELECT name FROM sqlite_master WHERE name='old_stuff'").all()).toHaveLength(0);
@@ -93,10 +101,12 @@ describe('数据库破坏性升级边界', () => {
     const db = new DatabaseSync(dbPath, { readOnly: true });
     const columns = db.prepare('PRAGMA table_info(messages)').all() as Array<{ name: string }>;
     expect(columns.some((c) => c.name === 'prompt_eval_cached_count')).toBe(true);
+    const indexes = db.prepare('PRAGMA index_list(messages)').all() as Array<{ name: string }>;
+    expect(indexes.some((i) => i.name === 'idx_messages_session')).toBe(true);
     db.close();
   });
 
-  it('损坏数据库被重命名为 .corrupt-* 而不是直接删除', async () => {
+  it('损坏数据库被备份为 .corrupt-* 而不是直接删除', async () => {
     const dbPath = path.join(tmpDir, 'metona.db');
     fs.writeFileSync(dbPath, 'not a sqlite database');
     fs.writeFileSync(`${dbPath}-wal`, 'wal');
@@ -108,9 +118,38 @@ describe('数据库破坏性升级边界', () => {
     const files = fs.readdirSync(tmpDir);
     expect(files.some((f) => f.startsWith('metona.db.corrupt-'))).toBe(true);
     expect(files.some((f) => f.startsWith('metona.db.corrupt-') && f.endsWith('-wal'))).toBe(true);
+    const backupName = files.find(
+      (f) => f.startsWith('metona.db.corrupt-') && !f.endsWith('-wal') && !f.endsWith('-shm'),
+    );
+    expect(fs.readFileSync(path.join(tmpDir, backupName!), 'utf-8')).toBe('not a sqlite database');
     const db = new DatabaseSync(dbPath, { readOnly: true });
     expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(180);
     db.close();
+  });
+
+  it('未来版本 user_version=181 备份为 .newer-* 后新建，不删除备份', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const dbPath = path.join(tmpDir, 'metona.db');
+    const future = new DatabaseSync(dbPath);
+    future.exec(
+      'CREATE TABLE future_stuff(id INTEGER); INSERT INTO future_stuff VALUES (1); PRAGMA user_version = 181;',
+    );
+    future.close();
+
+    const mod = await import('../src/main/db/sqlite.js');
+    await mod.initDatabase();
+
+    const backupName = fs.readdirSync(tmpDir).find((f) => f.startsWith('metona.db.newer-181-'));
+    expect(backupName).toBeTruthy();
+    const backup = new DatabaseSync(path.join(tmpDir, backupName!), { readOnly: true });
+    expect(backup.prepare('SELECT * FROM future_stuff').all()).toHaveLength(1);
+    backup.close();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('备份不会被删除'));
+
+    const db = new DatabaseSync(dbPath, { readOnly: true });
+    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(180);
+    db.close();
+    warn.mockRestore();
   });
 
   it('损坏库没有 wal/shm 时也能重命名', async () => {

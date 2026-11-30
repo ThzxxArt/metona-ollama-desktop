@@ -50,5 +50,5 @@
   <rect x="176" y="584" width="220" height="42" rx="10" class="input"/>
   <text x="192" y="610" font-size="13" class="text">131072</text>
   <text x="410" y="610" font-size="13" class="muted">≈ 128K</text>
-  <text x="176" y="650" font-size="11" class="muted">范围 1K–4M · 实际发送 min(设置值, 模型上限)</text>
+  <text x="176" y="650" font-size="11" class="muted">范围 1K–4M · 实际发送设置值，模型标称上限仅作参考</text>
 </svg>

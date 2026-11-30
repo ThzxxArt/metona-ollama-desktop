@@ -6,6 +6,7 @@
 import { BrowserWindow, session } from 'electron';
 import { mainWindow } from './window-state.js';
 import { checkPublicHttpUrl } from './net-guard.js';
+import { isPrivateIp } from './net/safe-http.js';
 
 function sendLog(level: 'info' | 'success' | 'warn' | 'error', message: string, detail?: string): void {
   mainWindow?.webContents.send('main:log', { level, message, detail });
@@ -40,6 +41,50 @@ function ensureBrowserReady(): { ok: boolean; error?: string; win?: BrowserWindo
 }
 
 /** 获取或创建 Agent 浏览器窗口 */
+let requestGuardInstalled = false;
+
+function installAgentRequestGuard(win: BrowserWindow): void {
+  if (!requestGuardInstalled) {
+    requestGuardInstalled = true;
+    const agentSession = session.fromPartition(AGENT_PARTITION);
+    agentSession.webRequest.onBeforeRequest({ urls: ['*://*/*'] }, (details, callback) => {
+      const validation = checkPublicHttpUrlSync(details.url);
+      if (!validation.ok) {
+        sendLog('warn', `🌐 browser 请求拦截`, validation.reason || details.url);
+        callback({ cancel: true });
+        return;
+      }
+      callback({ cancel: false });
+    });
+  }
+  win.webContents.on('will-navigate', (event, url) => {
+    const validation = checkPublicHttpUrlSync(url);
+    if (!validation.ok) {
+      event.preventDefault();
+      sendLog('warn', `🌐 browser 导航拦截`, validation.reason || url);
+    }
+  });
+}
+
+/** 同步校验：字面量 IP/localhost/协议可直接判定；域名 DNS 由最终 URL 与 safe-http 兜底。 */
+function checkPublicHttpUrlSync(rawUrl: string): { ok: boolean; reason?: string } {
+  try {
+    const u = new URL(rawUrl);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') {
+      return { ok: false, reason: `不允许的协议: ${u.protocol}` };
+    }
+    if (u.username || u.password) return { ok: false, reason: 'URL 不允许内嵌账号密码' };
+    const host = u.hostname.toLowerCase();
+    if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) {
+      return { ok: false, reason: `禁止访问本地域名: ${host}` };
+    }
+    if (isPrivateIp(host)) return { ok: false, reason: `禁止访问内网/环回地址: ${host}` };
+    return { ok: true };
+  } catch {
+    return { ok: false, reason: '无效 URL' };
+  }
+}
+
 function getAgentBrowser(): BrowserWindow {
   if (agentBrowser && !agentBrowser.isDestroyed()) return agentBrowser;
 
@@ -58,6 +103,7 @@ function getAgentBrowser(): BrowserWindow {
 
   // 设置伪装 User-Agent
   agentBrowser.webContents.setUserAgent(AGENT_UA);
+  installAgentRequestGuard(agentBrowser);
 
   agentBrowser.on('closed', () => { agentBrowser = null; });
   return agentBrowser;
@@ -127,6 +173,16 @@ export async function browserOpen(url: string, waitSelector?: string): Promise<{
     });
 
     await loadPromise;
+
+    // 重定向后的最终 URL 也必须校验，防止公网 URL 302 到内网。
+    const finalUrl = win.webContents.getURL();
+    const finalCheck = await checkPublicHttpUrl(finalUrl);
+    if (!finalCheck.ok) {
+      sendLog('warn', `🌐 browser 最终地址拦截`, finalCheck.reason || finalUrl);
+      try { win.close(); } catch { /* ignore */ }
+      agentBrowser = null;
+      return { success: false, error: `安全拦截: ${finalCheck.reason}` };
+    }
 
     let waited = false;
     // 等待特定元素出现（用于 SPA 页面）

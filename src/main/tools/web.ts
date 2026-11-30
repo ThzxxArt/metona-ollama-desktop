@@ -9,9 +9,11 @@ import { checkPathAllowed, checkCommandAllowed } from '../tool-security.js';
 import { mainWindow } from '../window-state.js';
 import { sendLog, resolvePath, type ToolResult } from '../tool-handlers-shared.js';
 import { getWorkspaceDir } from '../workspace.js';
-import { getSetting } from '../db/sqlite.js';
+import { getSetting, saveSetting } from '../db/sqlite.js';
+import { getOllamaSecretStore } from '../ollama/secret-store.js';
 import { browserOpen, browserExtract, browserClose } from '../browser.js';
 import { checkPublicHttpUrl } from '../net-guard.js';
+import { safeRequest } from '../net/safe-http.js';
 // 纯 HTML 工具函数已抽取至独立模块（无 electron/fs 依赖，便于单元测试）
 import { decodeHTMLEntities, htmlToText, htmlToMarkdown, isBlockedPage, computeRelevance } from '../html-utils.js';
 
@@ -279,39 +281,33 @@ export async function handleWebFetch(params: {
     const headers = buildFetchHeaders(url, attempt, useMobileUA);
 
     try {
-      let resp: Response;
-      if (HTTP_TIMEOUT > 0) {
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), HTTP_TIMEOUT);
-        try {
-          resp = await fetch(url, { headers, signal: controller.signal, redirect: 'follow' });
-        } finally {
-          clearTimeout(timeoutId);
-        }
-      } else {
-        // 0 = 禁用超时
-        resp = await fetch(url, { headers, redirect: 'follow' });
-      }
+      const MAX_BODY_SIZE = 10 * 1024 * 1024; // 10MB
+      // 统一安全传输：手动重定向、DNS pin、流式 10MB 上限。
+      const safe = await safeRequest(url, {
+        headers,
+        timeoutMs: HTTP_TIMEOUT,
+        maxBytes: MAX_BODY_SIZE,
+        onExceed: 'error',
+      });
 
-      if (!resp.ok) {
-        // 反爬信号（403/503/429）→ 跳过后续 fetch，直接走浏览器回退
-        if (BROWSER_FALLBACK_STATUSES.has(resp.status) && BROWSER_FALLBACK_ENABLED) {
-          sendLog('warn', `🌐 web_fetch HTTP ${resp.status}，触发浏览器回退`, url);
-          break; // 跳出 fetch 循环，走浏览器回退
+      if (safe.status < 200 || safe.status >= 300) {
+        if (BROWSER_FALLBACK_STATUSES.has(safe.status) && BROWSER_FALLBACK_ENABLED) {
+          sendLog('warn', `🌐 web_fetch HTTP ${safe.status}，触发浏览器回退`, url);
+          break;
         }
-        // 5xx 服务器错误可重试
-        if (resp.status >= 500 && attempt < maxAttempts - 1) {
-          lastError = `HTTP ${resp.status}: ${resp.statusText}（将重试）`;
+        if (safe.status >= 500 && attempt < maxAttempts - 1) {
+          lastError = `HTTP ${safe.status}（将重试）`;
           continue;
         }
         return {
           success: false,
-          error: `HTTP ${resp.status}: ${resp.statusText}。可尝试用 browser action="open" 直接打开页面。`,
+          error: `HTTP ${safe.status}。可尝试用 browser action="open" 直接打开页面。`,
         };
       }
 
-      const contentType = resp.headers.get('content-type') || '';
+      const contentType = String(safe.headers['content-type'] || '');
       if (
+        contentType &&
         !contentType.includes('text') &&
         !contentType.includes('html') &&
         !contentType.includes('json') &&
@@ -323,67 +319,32 @@ export async function handleWebFetch(params: {
         };
       }
 
-      const MAX_BODY_SIZE = 10 * 1024 * 1024; // 10MB
-      const contentLength = resp.headers.get('content-length');
-      const declaredLength = contentLength ? Number.parseInt(contentLength, 10) : NaN;
-      if (Number.isFinite(declaredLength) && declaredLength > MAX_BODY_SIZE) {
-        return {
-          success: false,
-          error: `页面过大 (${(declaredLength / 1024 / 1024).toFixed(1)}MB)，超过 10MB 限制`,
-        };
+      let text = safe.body.toString('utf-8');
+      // 空 content-type 时按内容嗅探；拦截页必须在 HTML→文本转换之前检测。
+      const isHTML = contentType.includes('html') || (!contentType && /^\s*<(?:!doctype|html)/i.test(text));
+      const blocked = isHTML && isBlockedPage(text);
+
+      if (isHTML) {
+        // 支持 extract_mode 参数 — 'markdown' 保留结构，'text' 纯文本
+        const extractMode = params.extract_mode || 'text';
+        text = extractMode === 'markdown' ? htmlToMarkdown(text) : htmlToText(text);
       }
 
-      // 始终优先流式读取并限制实际体积。不能信任 Content-Length：
-      // 恶意/错误服务器可以声明一个很小的长度却返回超大响应。
-      let text: string;
-      if (resp.body) {
-        const reader = resp.body.getReader();
-        const chunks: Uint8Array[] = [];
-        let totalSize = 0;
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          totalSize += value.length;
-          if (totalSize > MAX_BODY_SIZE) {
-            await reader.cancel().catch(() => {});
-            return { success: false, error: `页面过大 (超过 10MB)，已中止下载` };
-          }
-          chunks.push(value);
-        }
-        const decoder = new TextDecoder();
-        text = decoder.decode(Buffer.concat(chunks));
-      } else {
-        text = await resp.text();
-        if (text.length > MAX_BODY_SIZE) {
-          return { success: false, error: `页面过大 (${(text.length / 1024 / 1024).toFixed(1)}MB)，超过 10MB 限制` };
-        }
-      }
-      const isHTML = contentType.includes('html');
-      if (isHTML) {
-        // P2 修复：支持 extract_mode 参数 — 'markdown' 模式保留结构化格式，'text' 模式纯文本
-        const extractMode = params.extract_mode || 'text';
-        if (extractMode === 'markdown') {
-          text = htmlToMarkdown(text);
-        } else {
-          text = htmlToText(text);
-        }
-        // 检测是否被拦截（Cloudflare/验证码/空白页）
-        if (isBlockedPage(text) && BROWSER_FALLBACK_ENABLED) {
-          sendLog('warn', `🌐 web_fetch 检测到拦截页`, '自动回退浏览器渲染');
-          const browserResult = await browserFallback(url, maxChars);
-          if (browserResult) {
-            return {
-              success: true,
-              url,
-              content: browserResult.text,
-              content_type: 'text/html (browser)',
-              status: resp.status,
-              truncated: maxChars > 0 && browserResult.text.length >= maxChars,
-              length: browserResult.text.length,
-              retries: attempt,
-              method: 'browser(blocked)',
-            };
-          }
+      if (blocked && BROWSER_FALLBACK_ENABLED) {
+        sendLog('warn', `🌐 web_fetch 检测到拦截页`, '自动回退浏览器渲染');
+        const browserResult = await browserFallback(url, maxChars);
+        if (browserResult) {
+          return {
+            success: true,
+            url,
+            content: browserResult.text,
+            content_type: 'text/html (browser)',
+            status: safe.status,
+            truncated: maxChars > 0 && browserResult.text.length >= maxChars,
+            length: browserResult.text.length,
+            retries: attempt,
+            method: 'browser(blocked)',
+          };
         }
       }
 
@@ -398,7 +359,7 @@ export async function handleWebFetch(params: {
             url,
             content: browserResult.text,
             content_type: 'text/html (browser)',
-            status: resp.status,
+            status: safe.status,
             truncated: maxChars > 0 && browserResult.text.length >= maxChars,
             length: browserResult.text.length,
             retries: attempt,
@@ -414,26 +375,36 @@ export async function handleWebFetch(params: {
       sendLog(
         'success',
         `🌐 web_fetch 完成`,
-        `HTTP ${resp.status} | ${text.length} chars${truncated ? ' (已截断)' : ''}${attempt > 0 ? ` | 重试${attempt}次后成功` : ''}`,
+        `HTTP ${safe.status} | ${text.length} chars${truncated ? ' (已截断)' : ''}${attempt > 0 ? ` | 重试${attempt}次后成功` : ''}`,
       );
       return {
         success: true,
-        url,
+        url: safe.url,
         content: text,
-        content_type: contentType,
-        status: resp.status,
-        truncated,
+        content_type: contentType || 'text/plain',
+        status: safe.status,
+        truncated: truncated || safe.truncated,
         length: text.length,
         retries: attempt,
         method: `fetch (UA#${attempt % UA_POOL.length})`,
       };
     } catch (err) {
       const errMsg = (err as Error).message;
-      if (errMsg.includes('abort') && attempt < maxAttempts - 1) {
-        lastError = `请求超时 (${HTTP_TIMEOUT > 0 ? HTTP_TIMEOUT / 1000 : '∞'}s)（将重试）`; // 900s 默认，大页面/慢服务器需要更长时间
+      const isTimeout = /请求超时|timed?\s*out/i.test(errMsg);
+      if (errMsg.includes('页面过大')) {
+        return { success: false, error: errMsg };
+      }
+      if (errMsg.includes('响应超过')) {
+        return { success: false, error: '页面过大 (超过 10MB)，已中止下载' };
+      }
+      if (errMsg.includes('禁止访问') || errMsg.includes('重定向')) {
+        return { success: false, error: errMsg };
+      }
+      if (isTimeout && attempt < maxAttempts - 1) {
+        lastError = `请求超时 (${HTTP_TIMEOUT > 0 ? HTTP_TIMEOUT / 1000 : '∞'}s)（将重试）`;
         continue;
       }
-      if (errMsg.includes('abort')) {
+      if (isTimeout) {
         // 超时 → 浏览器回退
         sendLog('warn', `🌐 web_fetch 超时，触发浏览器回退`, url);
         break;
@@ -505,8 +476,20 @@ async function handleWebSearchSearxng(
   const format = getSetting<string>('searxng_format', 'json');
   const isHtml = format === 'html';
 
-  const authKey = getSetting<string>('searxng_auth_key', '');
   const authType = getSetting<string>('searxng_auth_type', 'bearer');
+  // Key 已迁移到 safeStorage 加密槽；旧数据库明文值仅作为一次性迁移来源。
+  let authKey = getOllamaSecretStore().getSearchKey() || '';
+  if (!authKey) {
+    const legacyKey = getSetting<string>('searxng_auth_key', '');
+    if (legacyKey) {
+      authKey = legacyKey;
+      void getOllamaSecretStore()
+        .setSearchKey(legacyKey)
+        .then(() => {
+          saveSetting('searxng_auth_key', '');
+        });
+    }
+  }
 
   const baseUrl = url.replace(/\/+$/, '');
   sendLog('info', `🔍 SearXNG 搜索`, `"${query}" → ${baseUrl} (${format}) 期望=${effectiveMax}条`);
@@ -541,15 +524,30 @@ async function handleWebSearchSearxng(
     if (isHtml) {
       const apiUrl = buildPageUrl(1);
       const headers = buildHeaders(apiUrl);
-      const resp = await fetchWithTimeout(apiUrl, HTTP_TIMEOUT, headers);
-      if (!resp || !resp.ok) {
+      let safe;
+      try {
+        safe = await safeRequest(apiUrl, {
+          headers,
+          timeoutMs: HTTP_TIMEOUT,
+          maxBytes: 10 * 1024 * 1024,
+          onExceed: 'error',
+          allowPrivateHosts: true, // 用户显式配置的自建 SearXNG 可位于内网
+        });
+      } catch (err) {
         return {
           success: false,
-          error: `SearXNG 搜索失败 (HTTP ${resp?.status || 'timeout'})。请检查 SearXNG 实例是否运行正常：${url}。`,
+          error: `SearXNG 搜索失败 (${(err as Error).message})。请检查 SearXNG 实例是否运行正常：${url}。`,
           _searxng_url: apiUrl,
         };
       }
-      const html = await resp.text();
+      if (safe.status < 200 || safe.status >= 300) {
+        return {
+          success: false,
+          error: `SearXNG 搜索失败 (HTTP ${safe.status})。请检查 SearXNG 实例是否运行正常：${url}。`,
+          _searxng_url: apiUrl,
+        };
+      }
+      const html = safe.body.toString('utf-8');
       const text = htmlToText(html);
       sendLog('success', `🔍 SearXNG HTML 完成`, `${text.length} 字符`);
       return {
@@ -579,25 +577,47 @@ async function handleWebSearchSearxng(
 
       const apiUrl = buildPageUrl(pageno);
       const headers = buildHeaders(apiUrl);
-      const resp = await fetchWithTimeout(apiUrl, HTTP_TIMEOUT, headers);
-      if (!resp || !resp.ok) {
+      let safe;
+      try {
+        safe = await safeRequest(apiUrl, {
+          headers,
+          timeoutMs: HTTP_TIMEOUT,
+          maxBytes: 10 * 1024 * 1024,
+          onExceed: 'error',
+          allowPrivateHosts: true,
+        });
+      } catch (err) {
         if (pageno === 1) {
           return {
             success: false,
-            error: `SearXNG 搜索失败 (HTTP ${resp?.status || 'timeout'})。请检查 SearXNG 实例是否运行正常：${url}。`,
+            error: `SearXNG 搜索失败 (${(err as Error).message})。请检查 SearXNG 实例是否运行正常：${url}。`,
             _searxng_url: apiUrl,
           };
         }
-        // 后续页失败，用已有结果
         sendLog(
           'warn',
           `🔍 SearXNG 翻页失败`,
-          `pageno=${pageno} HTTP ${resp?.status || 'timeout'}, 使用已有 ${allResults.length} 条结果`,
+          `pageno=${pageno} ${(err as Error).message}, 使用已有 ${allResults.length} 条结果`,
+        );
+        break;
+      }
+      if (safe.status < 200 || safe.status >= 300) {
+        if (pageno === 1) {
+          return {
+            success: false,
+            error: `SearXNG 搜索失败 (HTTP ${safe.status})。请检查 SearXNG 实例是否运行正常：${url}。`,
+            _searxng_url: apiUrl,
+          };
+        }
+        sendLog(
+          'warn',
+          `🔍 SearXNG 翻页失败`,
+          `pageno=${pageno} HTTP ${safe.status}, 使用已有 ${allResults.length} 条结果`,
         );
         break;
       }
 
-      const data = (await resp.json()) as {
+      let data: {
         query: string;
         number_of_results?: number;
         results?: Array<{
@@ -610,6 +630,15 @@ async function handleWebSearchSearxng(
         }>;
         unresponsive_engines?: Array<[string, string]>;
       };
+      try {
+        data = JSON.parse(safe.body.toString('utf-8')) as typeof data;
+      } catch {
+        return {
+          success: false,
+          error: 'SearXNG 搜索异常: 返回了无效 JSON。请确认实例已开启 JSON 格式输出。',
+          _searxng_url: apiUrl,
+        };
+      }
 
       pagesFetched++;
       const pageResults = data.results || [];
@@ -876,20 +905,18 @@ export async function handleWebSearch(params: {
           const batch = topResults.slice(i, i + CONCURRENCY);
           const checks = batch.map(async (r) => {
             try {
-              const resp = await fetchWithTimeout(r.url, 3000, {
-                'User-Agent': UA_POOL[0],
-                Accept: 'text/html,*/*',
-                Range: 'bytes=0-0',
+              // 可达性预检也走安全传输：3xx 会逐跳校验，内网/环回直接拒绝。
+              // maxBytes=1 让响应在首字节后立即停止，避免传输完整页面。
+              const resp = await safeRequest(r.url, {
+                headers: {
+                  'User-Agent': UA_POOL[0],
+                  Accept: 'text/html,*/*',
+                },
+                timeoutMs: 3000,
+                maxBytes: 1,
+                onExceed: 'truncate',
               });
-              r.reachable = resp?.ok === true;
-              // 立即取消 body 下载，避免为可达性检查传输完整页面
-              if (resp?.body) {
-                try {
-                  await resp.body.cancel();
-                } catch {
-                  /* 已完成 */
-                }
-              }
+              r.reachable = resp.status >= 200 && resp.status < 400;
             } catch {
               r.reachable = false;
             }

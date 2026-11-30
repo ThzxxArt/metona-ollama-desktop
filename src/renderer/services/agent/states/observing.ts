@@ -26,7 +26,7 @@ import { isAborted } from '../runtime.js';
 import { S, transition } from '../state.js';
 
 export async function handleObserving(ctx: LoopContext, _currentSession: ChatSession | null): Promise<void> {
-  if (isAborted()) return;
+  if (isAborted(ctx.runId)) return;
   const numCtx = getEffectiveNumCtx();
   let ctxStats = calculateContextStats(ctx.messages, numCtx);
   const pressureInfo = ctxStats.pressureInfo;

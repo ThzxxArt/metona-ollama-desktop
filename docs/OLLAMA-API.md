@@ -1,6 +1,6 @@
-# Ollama API 参考（0.18.4 / Ollama 0.40.16）
+# Ollama API 参考（0.18.5 / Ollama 0.40.16）
 
-> 适用版本：Metona Ollama Desktop 0.18.4  
+> 适用版本：Metona Ollama Desktop 0.18.5  
 > Ollama 基线：**v0.40.16（2026-11-09）**  
 > 官方文档：<https://docs.ollama.com/api>  
 > 认证文档：<https://docs.ollama.com/api/authentication>
@@ -152,7 +152,7 @@ Metona 读取：
 - `stream: true` 时响应为 NDJSON，每行一个 JSON 对象。
 - `think` 支持 `false` / `"low"` / `"medium"` / `"high"` / `"max"`（模型支持时）。
 - 0.18.0 **不再发送 `temperature`**，把采样权交还模型默认配置。
-- `options.num_ctx` 实际值 = `min(用户设置, 模型 context_length)`。
+- `options.num_ctx` 实际值 = 用户设置值（不按模型标称 `context_length` 钳制；标称值仅作参考）。
 - 工具调用通过 `message.tool_calls` 返回。
 
 流式响应：

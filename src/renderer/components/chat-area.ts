@@ -34,12 +34,16 @@ let currentPlaceholder: HTMLElement | null = null;
 
 /** 渲染可折叠系统提示词卡片 */
 let _sysPromptIdCounter = 0;
+let _foldIdCounter = 0;
+function nextFoldId(prefix: string): string {
+  return `${prefix}_${++_foldIdCounter}`;
+}
 function renderSystemPromptCard(sysPrompt: string): string {
   const id = `sysprompt_${++_sysPromptIdCounter}`;
   const tokenEstimate = estimateTokens(sysPrompt);
   const preview = sysPrompt.length > 120 ? sysPrompt.slice(0, 120).replace(/\n/g, ' ') + '…' : sysPrompt.replace(/\n/g, ' ');
   return `<div class="system-prompt-card">
-    <div class="system-prompt-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="system-prompt-header" role="button" tabindex="0" aria-expanded="false" aria-controls="${id}">
       <span class="sp-icon">📋</span>
       <span class="sp-title">系统提示词</span>
       <span class="sp-tokens">~${tokenEstimate} tokens</span>
@@ -96,7 +100,9 @@ export function initChatArea(): void {
 
     const compressedHeader = target.closest('.compressed-header');
     if (compressedHeader) {
-      compressedHeader.closest('.msg-compressed-card')?.classList.toggle('expanded');
+      const card = compressedHeader.closest('.msg-compressed-card');
+      card?.classList.toggle('expanded');
+      compressedHeader.setAttribute('aria-expanded', String(!!card?.classList.contains('expanded')));
       return;
     }
 
@@ -106,6 +112,7 @@ export function initChatArea(): void {
       if (content) {
         const open = content.style.display === 'none';
         content.style.display = open ? '' : 'none';
+        thinkHeader.setAttribute('aria-expanded', String(open));
         thinkHeader.querySelector('.chevron')?.classList.toggle('expanded', open);
       }
       return;
@@ -113,7 +120,9 @@ export function initChatArea(): void {
 
     const toolToggle = target.closest('.tool-calls-toggle');
     if (toolToggle) {
-      toolToggle.closest('.tool-calls-history')?.classList.toggle('expanded');
+      const history = toolToggle.closest('.tool-calls-history');
+      history?.classList.toggle('expanded');
+      toolToggle.setAttribute('aria-expanded', String(!!history?.classList.contains('expanded')));
     }
   });
 
@@ -162,6 +171,44 @@ export function resetAutoScroll(): void {
 
 /** P1-1: 已渲染消息索引集合，用于稳定增量 diff（替代 DOM querySelectorAll 计数） */
 const _renderedMsgIndices = new Set<number>();
+/** 当前 DOM 对应的会话内容签名：会话切换/编辑后即使消息数不变也必须重建 */
+let _renderedPrefixSignature = '';
+/** 当前 DOM 已覆盖的会话消息数（含被跳过的 system 消息） */
+let _renderedMessageCount = 0;
+
+/** 轻量 FNV-1a：用于检测消息内容变化，避免同长度编辑被增量渲染忽略 */
+function hashText(hash: number, text: string | undefined | null): number {
+  if (!text) return hash;
+  let h = hash;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function sessionContentSignature(session: ChatSession | null, count = session?.messages.length ?? 0): string {
+  if (!session) return '';
+  let hash = 2166136261;
+  const msgs = session.messages;
+  const end = Math.min(count, msgs.length);
+  for (let i = 0; i < end; i++) {
+    const msg = msgs[i];
+    hash = hashText(hash, msg.role);
+    hash = hashText(hash, msg.content);
+    hash = hashText(hash, msg.think);
+    hash = hashText(hash, msg.model);
+    hash = hashText(hash, String(msg.timestamp ?? ''));
+    hash = hashText(hash, msg.compressed ? '1' : '0');
+    for (const tc of msg.toolCalls ?? []) {
+      hash = hashText(hash, tc.name);
+      hash = hashText(hash, tc.status);
+      hash = hashText(hash, tc.result ? String(tc.result.success) : '');
+      hash = hashText(hash, tc.result?.error ? String(tc.result.error) : '');
+    }
+  }
+  return `${session.id}:${end}:${hash}`;
+}
 
 /** R31: 最大渲染消息数（超过此数时仅渲染最近的消息，避免 DOM 过载） */
 const MAX_RENDERED_MESSAGES = 200;
@@ -178,7 +225,10 @@ export function renderMessages(): void {
     messagesContainerEl.innerHTML = '';
     currentPlaceholder = null;
     _renderedMsgIndices.clear();
+    _renderedPrefixSignature = sessionContentSignature(currentSession, 0);
+    _renderedMessageCount = 0;
     _sysPromptRendered = false;
+    resetSearchState();
     emptyStateEl.style.display = '';
     messagesContainerEl.style.display = 'none';
     return;
@@ -188,16 +238,24 @@ export function renderMessages(): void {
   messagesContainerEl.style.display = '';
 
   // R31: 增量渲染 — 检查是否需要全量重建
+  // 除消息数变化外，已渲染前缀的内容签名变化（会话切换、编辑、工具状态更新）
+  // 也必须重建，否则会保留旧 DOM，导致搜索/消息内容与实际会话不一致。
+  const prefixSignature = sessionContentSignature(currentSession, _renderedMessageCount);
   const needsFullRebuild = _renderedMsgIndices.size === 0
     || _renderedMsgIndices.size > msgs.length
-    || Array.from(_renderedMsgIndices).some(idx => idx >= msgs.length);
+    || _renderedMessageCount > msgs.length
+    || Array.from(_renderedMsgIndices).some(idx => idx >= msgs.length)
+    || prefixSignature !== _renderedPrefixSignature;
 
   if (needsFullRebuild) {
-    // 全量重建（首次加载或消息被截断/压缩后）
+    // 全量重建（首次加载、会话切换、编辑或消息被截断/压缩后）
     messagesContainerEl.innerHTML = '';
     currentPlaceholder = null;
     _renderedMsgIndices.clear();
+    _renderedPrefixSignature = sessionContentSignature(currentSession, msgs.length);
+    _renderedMessageCount = msgs.length;
     _sysPromptRendered = false;
+    resetSearchState();
 
     // R31: 仅渲染最近 MAX_RENDERED_MESSAGES 条消息，避免 DOM 过载
     const startIdx = Math.max(0, msgs.length - MAX_RENDERED_MESSAGES);
@@ -228,6 +286,10 @@ export function renderMessages(): void {
     }
   }
 
+  // 渲染完成后记录最新前缀签名，下一次调用只对新增消息做增量追加。
+  _renderedPrefixSignature = sessionContentSignature(currentSession, msgs.length);
+  _renderedMessageCount = msgs.length;
+
   // R38: 为代码块添加复制按钮
   addCodeBlockCopyButtons();
   // R40: 为消息添加操作按钮
@@ -252,14 +314,15 @@ export function appendMessageDOM(msg: ChatMessage, index: number): void {
 
   if (msg.compressed) {
     // ── 上下文压缩摘要卡片：可见、可折叠；role:user 保证进入后续模型上下文 ──
+    const compressedId = nextFoldId('compressed_body');
     contentHtml += `
       <div class="msg-compressed-card">
-        <div class="compressed-header" role="button" tabindex="0">
+        <div class="compressed-header" role="button" tabindex="0" aria-expanded="false" aria-controls="${compressedId}">
           <span class="compressed-icon">📋</span>
           <span>已压缩的历史对话摘要（仍会作为上下文提供给模型）</span>
-          <svg class="compressed-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+          <svg class="compressed-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false"><polyline points="6 9 12 15 18 9"/></svg>
         </div>
-        <div class="compressed-body">${safeMarkdown(safeContent)}</div>
+        <div class="compressed-body" id="${compressedId}">${safeMarkdown(safeContent)}</div>
       </div>`;
   } else if (msg.role === 'assistant') {
     // ── 系统提示词折叠卡片（仅会话首条 assistant 消息展示，避免重复）──
@@ -272,13 +335,14 @@ export function appendMessageDOM(msg: ChatMessage, index: number): void {
     }
 
     if (msg.think) {
+      const thinkId = nextFoldId('think_body');
       contentHtml += `
         <div class="think-block">
-          <div class="think-header" role="button" tabindex="0">
+          <div class="think-header" role="button" tabindex="0" aria-expanded="true" aria-controls="${thinkId}">
             <span>🤔 思考过程</span>
-            <svg class="chevron expanded" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+            <svg class="chevron expanded" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false"><polyline points="6 9 12 15 18 9"/></svg>
           </div>
-          <div class="think-content"><pre>${escapeHtml(msg.think)}</pre></div>
+          <div class="think-content" id="${thinkId}"><pre>${escapeHtml(msg.think)}</pre></div>
         </div>`;
     }
     if (safeContent) {
@@ -336,12 +400,13 @@ export function appendMessageDOM(msg: ChatMessage, index: number): void {
       return escapeHtml(names[t.name] || t.name);
     }).slice(0, 5).join(', ') + (tcCount > 5 ? ` +${tcCount - 5}` : '');
 
+    const toolListId = nextFoldId('tool_calls_list');
     contentHtml += `<div class="tool-calls-history">
-      <div class="tool-calls-toggle" role="button" tabindex="0">
+      <div class="tool-calls-toggle" role="button" tabindex="0" aria-expanded="false" aria-controls="${toolListId}">
         <span class="tool-calls-chevron">▸</span>
         <span class="tool-calls-summary">🔧 ${tcCount} 个工具调用（✅${successCount} ❌${errorCount}）${summary ? ` · ${summary}` : ''}</span>
       </div>
-      <div class="tool-calls-list">
+      <div class="tool-calls-list" id="${toolListId}">
         ${msg.toolCalls.map(tc => renderToolCallCard(tc)).join('')}
       </div>
     </div>`;
@@ -385,19 +450,67 @@ function renderToolCallCard(tc: ToolCallRecord): string {
   // 失败/取消时显示错误信息（成功结果在工作空间工具页签查看）
   let errorHtml = '';
   if (tc.status === 'error' && tc.result?.error) {
-    errorHtml = `<div class="tool-call-error">❌ ${escapeHtml(String(tc.result.error))}</div>`;
+    errorHtml = `<div class="tool-call-error-message">❌ ${escapeHtml(String(tc.result.error))}</div>`;
   } else if (tc.status === 'cancelled') {
-    errorHtml = `<div class="tool-call-error">🚫 用户取消了操作</div>`;
+    errorHtml = `<div class="tool-call-error-message">🚫 用户取消了操作</div>`;
   }
 
-  return `<div class="tool-call-card tool-call-${tc.status}">
+  // 浏览器工具专用摘要：只展示元数据，绝不把截图 base64 写入消息 DOM。
+  const browserHtml =
+    tc.name === 'browser' && tc.status === 'success' && tc.result
+      ? renderBrowserToolResult(tc.result as Record<string, unknown>, String(args.action || ''))
+      : '';
+
+  return `<div class="tool-call-card tool-call-${tc.status}${tc.status === 'error' ? ' is-error' : ''}">
     <div class="tool-call-header">
       <span class="tool-call-icon">${icon}</span>
       <span class="tool-call-name">${name}</span>
       <span class="tool-call-status">${status}</span>
     </div>
     ${paramsHtml ? `<div class="tool-call-params">${paramsHtml}</div>` : ''}
+    ${browserHtml}
     ${errorHtml}
+  </div>`;
+}
+
+/**
+ * 浏览器工具结果摘要（聊天区与工作空间共用）。
+ * 截图只显示尺寸/“已截图”；extract 显示标题、长度与前 500 字。
+ */
+export function renderBrowserToolResult(result: Record<string, unknown>, action = ''): string {
+  const width = Number(result.width) || 0;
+  const height = Number(result.height) || 0;
+  const isScreenshot =
+    action === 'screenshot' ||
+    result.screenshot === true ||
+    typeof result.png === 'string';
+
+  if (isScreenshot) {
+    const size = width > 0 && height > 0 ? `${width} × ${height}` : '尺寸未知';
+    return `<div class="tool-browser-card">
+      <div class="tool-browser-card-title">🖼️ 浏览器截图</div>
+      <div class="tool-browser-card-meta">已截图 · ${size}</div>
+      <div class="tool-browser-card-hint">截图已保存，内容不写入模型上下文</div>
+    </div>`;
+  }
+
+  const text = typeof result.text === 'string' ? result.text : '';
+  const title = typeof result.title === 'string' ? result.title : '';
+  const url = typeof result.url === 'string' ? result.url : '';
+  const links = Array.isArray(result.links) ? result.links.length : 0;
+
+  if (text) {
+    const preview = text.slice(0, 500);
+    return `<div class="tool-browser-card">
+      <div class="tool-browser-card-title">🌐 网页提取${title ? `：${escapeHtml(title)}` : ''}</div>
+      <div class="tool-browser-card-meta">${text.length} 字${links ? ` · ${links} 个链接` : ''}${url ? ` · ${escapeHtml(url)}` : ''}</div>
+      <div class="tool-browser-text">${escapeHtml(preview)}${text.length > 500 ? '…' : ''}</div>
+    </div>`;
+  }
+
+  return `<div class="tool-browser-card">
+    <div class="tool-browser-card-title">🌐 浏览器操作完成</div>
+    <div class="tool-browser-card-meta">${action ? `操作：${escapeHtml(action)}` : '已完成'}</div>
   </div>`;
 }
 
@@ -563,12 +676,13 @@ export function updateLastAssistantMessage(
       const msgBody = lastMsg.querySelector('.msg-body')!;
       thinkBlock = document.createElement('div');
       thinkBlock.className = 'think-block';
+      const thinkId = nextFoldId('think_body');
       thinkBlock.innerHTML = `
-        <div class="think-header" role="button" tabindex="0">
+        <div class="think-header" role="button" tabindex="0" aria-expanded="true" aria-controls="${thinkId}">
           <span>🤔 思考过程</span>
-          <svg class="chevron expanded" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+          <svg class="chevron expanded" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false"><polyline points="6 9 12 15 18 9"/></svg>
         </div>
-        <div class="think-content"><pre></pre></div>
+        <div class="think-content" id="${thinkId}"><pre></pre></div>
       `;
       msgBody.insertBefore(thinkBlock, contentDiv);
     }
@@ -586,12 +700,13 @@ export function updateLastAssistantMessage(
 
     const historyDiv = document.createElement('div');
     historyDiv.className = 'tool-calls-history';
+    const listId = nextFoldId('tool_calls_list');
     historyDiv.innerHTML = `
-      <div class="tool-calls-toggle" role="button" tabindex="0">
+      <div class="tool-calls-toggle" role="button" tabindex="0" aria-expanded="false" aria-controls="${listId}">
         <span class="tool-calls-chevron">▸</span>
         <span class="tool-calls-summary">🔧 ${tcCount} 个工具调用（✅${successCount} ❌${errorCount}）</span>
       </div>
-      <div class="tool-calls-list">
+      <div class="tool-calls-list" id="${listId}">
         ${toolCalls.map(tc => renderToolCallCard(tc)).join('')}
       </div>
     `;
@@ -707,6 +822,9 @@ export function appendSystemMessage(text: string, tempClass?: string): void {
 export function clearMessagesDOM(): void {
   messagesContainerEl.innerHTML = '';
   _renderedMsgIndices.clear(); // P1-1: 重置 diff 状态
+  _renderedPrefixSignature = '';
+  _renderedMessageCount = 0;
+  resetSearchState();
   // P1-R2 修复：重置系统提示词标记，否则清空后首条消息不再显示系统卡片
   _sysPromptRendered = false;
 }
@@ -715,6 +833,9 @@ export function clearMessages(): void {
   messagesContainerEl.innerHTML = '';
   currentPlaceholder = null;
   _renderedMsgIndices.clear(); // P1-1: 重置 diff 状态
+  _renderedPrefixSignature = '';
+  _renderedMessageCount = 0;
+  resetSearchState();
   // P1-R2 修复：与 clearMessagesDOM 保持一致
   _sysPromptRendered = false;
 }
@@ -1040,6 +1161,13 @@ let searchCountEl: HTMLElement;
 let searchMatches: HTMLElement[] = [];
 let searchCurrentIndex = -1;
 
+/** 重置搜索缓存（DOM 重建/清空后旧高亮节点已失效） */
+function resetSearchState(): void {
+  searchMatches = [];
+  searchCurrentIndex = -1;
+  if (searchCountEl) searchCountEl.textContent = '';
+}
+
 /** 初始化对话内搜索功能 */
 export function initSearchBar(): void {
   searchBarEl = document.querySelector('#searchBar')!;
@@ -1100,6 +1228,8 @@ function performSearch(): void {
   }
 
   const escapedQuery = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // acceptNode 不能使用带 g 的正则：test() 会推进 lastIndex，导致跨文本节点漏匹配。
+  const probeRegex = new RegExp(escapedQuery, 'i');
   const regex = new RegExp(`(${escapedQuery})`, 'gi');
 
   // 在所有消息内容元素中搜索
@@ -1113,7 +1243,7 @@ function performSearch(): void {
         const parent = node.parentElement;
         if (!parent) return NodeFilter.FILTER_REJECT;
         if (parent.tagName === 'SCRIPT' || parent.tagName === 'STYLE') return NodeFilter.FILTER_REJECT;
-        return node.textContent && regex.test(node.textContent) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
+        return node.textContent && probeRegex.test(node.textContent) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
       }
     });
 

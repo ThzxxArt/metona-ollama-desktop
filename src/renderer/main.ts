@@ -3,6 +3,8 @@
  * 负责初始化所有组件、协调事件流、管理生命周期
  */
 
+import './styles/tokens.css';
+import './styles/layout.css';
 import './styles/style.css';
 import './styles/dark-theme.css';
 
@@ -48,6 +50,7 @@ import { initMetricsDashboard } from './components/metrics-dashboard.js';
 import { initHarnessHooks } from './services/hooks.js';
 import { setAppVersion, loadMetricsHistory } from './services/agent-metrics.js';
 import { showConfirm } from './components/prompt-modal.js';
+import { abortRun, getActiveRun } from './services/agent/run-context.js';
 import type { ChatSession } from './types.js';
 
 function initHelpModal(): void {
@@ -181,31 +184,17 @@ function createNewSession(): ChatSession {
 async function startNewSession(): Promise<void> {
   const db = state.get<ChatDB | null>(KEYS.DB);
   const currentSession = state.get<ChatSession | null>(KEYS.CURRENT_SESSION);
-  if (db && currentSession && currentSession.messages.length > 0) {
-    currentSession.updatedAt = Date.now();
-    await db.saveSession(currentSession);
-  }
-
   const api = state.get<OllamaAPI>(KEYS.API);
-  if (api) {
-    try {
-      // 新建会话释放模型：本地 / 自建远程按策略执行；Ollama Cloud 自动跳过
-      await api.unloadModels(false);
-      logDebug('已按连接策略释放模型');
-    } catch (e) {
-      logWarn('释放显存失败', (e as Error).message);
-    }
-  }
+
+  // 1. 先让旧 run 失去所有权并中止网络请求，随后立即切到新会话。
+  //    不能先 await 释放模型，否则旧 run 可能在新会话建立前继续写状态。
+  const activeRun = getActiveRun();
+  if (activeRun) abortRun(activeRun.runId);
 
   const session = createNewSession();
   state.set(KEYS.CURRENT_SESSION, session);
   logInfo('新建会话');
 
-  // ── 强制中断正在进行的生成 ──
-  const abortController = state.get<AbortController | null>(KEYS.ABORT_CONTROLLER);
-  if (abortController) {
-    abortController.abort();
-  }
   state.set(KEYS.IS_STREAMING, false);
   state.set(KEYS.ABORT_CONTROLLER, null);
 
@@ -232,6 +221,18 @@ async function startNewSession(): Promise<void> {
   switchToTab('tools');
 
   (document.querySelector('#chatInput') as HTMLElement)?.focus();
+
+  // 2. 后台保存旧会话并释放模型，不阻塞新会话切换。
+  if (db && currentSession && currentSession.messages.length > 0) {
+    currentSession.updatedAt = Date.now();
+    void db.saveSession(currentSession).catch((e) => logWarn('旧会话保存失败', (e as Error).message));
+  }
+  if (api) {
+    void api
+      .unloadModels(false)
+      .then(() => logDebug('已按连接策略释放模型'))
+      .catch((e) => logWarn('释放显存失败', (e as Error).message));
+  }
 }
 
 async function init(): Promise<void> {
@@ -358,8 +359,11 @@ async function init(): Promise<void> {
     const httpTimeout = await db.getSetting<number>('httpTimeout', -1);
     const streamTimeout = await db.getSetting<number>('streamTimeout', -1);
     const mcpTimeout = await db.getSetting<number>('mcpTimeout', -1);
+    const commandTimeout = await db.getSetting<number>('commandTimeout', 0);
     // 应用流式超时到 state（agent-engine 读取，0=禁用）
     state.set('streamTimeout', streamTimeout >= 0 ? streamTimeout * 1000 : -1);
+    // 0 = 不设工具级超时；由 Agent watchdog 兜底
+    state.set('commandTimeout', commandTimeout > 0 ? commandTimeout * 1000 : 0);
     // 存入 state 供 agent-engine 工具级超时读取（网络工具需要跟随用户配置）
     state.set('httpTimeout', httpTimeout >= 0 ? httpTimeout * 1000 : 900_000);
     state.set('mcpTimeout', mcpTimeout >= 0 ? mcpTimeout * 1000 : 60_000);
@@ -378,6 +382,8 @@ async function init(): Promise<void> {
       httpTimeout >= 0 ? String(httpTimeout) : '';
     (document.querySelector('#inputStreamTimeout') as HTMLInputElement).value =
       streamTimeout >= 0 ? String(streamTimeout) : '';
+    const inputCommandTimeout = document.querySelector('#inputCommandTimeout') as HTMLInputElement | null;
+    if (inputCommandTimeout) inputCommandTimeout.value = commandTimeout > 0 ? String(commandTimeout) : '';
     (document.querySelector('#inputMCPTimeout') as HTMLInputElement).value = mcpTimeout >= 0 ? String(mcpTimeout) : '';
     logInit(
       `超时设置: HTTP=${httpTimeout >= 0 ? httpTimeout : 900}s 流式=${streamTimeout >= 0 ? streamTimeout : '动态'}s MCP=${mcpTimeout >= 0 ? mcpTimeout : 60}s`,

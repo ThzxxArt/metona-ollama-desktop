@@ -138,13 +138,34 @@ describe('SQLite sessions', () => {
 });
 
 describe('SQLite messages', () => {
-  it('批量保存、ID 列表、按 ID 删除', () => {
+  it('批量保存、ID 列表、按实际 changes 删除', () => {
     saveSession(session('s10'));
     saveMessagesBatch([message('m10', 's10'), message('m11', 's10')]);
     expect(getMessageIds('s10').sort()).toEqual(['m10', 'm11']);
-    expect(deleteMessages('s10', ['m10', 'missing'])).toBe(2);
+    // 只统计真实删除的行：不存在的 ID 不计入
+    expect(deleteMessages('s10', ['m10', 'missing'])).toBe(1);
     expect(getMessageIds('s10')).toEqual(['m11']);
+    expect(deleteMessages('s10', ['missing'])).toBe(0);
     expect(deleteMessages('s10', [])).toBe(0);
+    // 重复 ID 在一条 DELETE 中也只算一次
+    expect(deleteMessages('s10', ['m11', 'm11'])).toBe(1);
+    expect(getMessageIds('s10')).toEqual([]);
+  });
+
+  it('同一消息 ID 重复写入时更新内容与 Token 统计', () => {
+    saveSession(session('s15'));
+    saveMessagesBatch([message('m15', 's15', 'original')]);
+    saveMessagesBatch([
+      { ...message('m15', 's15', 'edited'), eval_count: 99, prompt_eval_count: 88, prompt_eval_cached_count: 77 },
+    ]);
+    const rows = getMessagesBySession('s15');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      content: 'edited',
+      eval_count: 99,
+      prompt_eval_count: 88,
+      prompt_eval_cached_count: 77,
+    });
   });
 
   it('缓存命中字段持久化', () => {

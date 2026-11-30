@@ -42,7 +42,7 @@
 - **18 个内置工具**：合并重复能力，减少模型选择噪声与 schema token。
 - **Plan Mode 已移除**：不再有 `plan_track`、计划确认弹窗、`Ctrl+P` 或隐藏分支；Agent Loop 保持 8 状态机。
 - **上下文长度手动输入**：默认 128K，范围 1K–4M，实际发送设置值；模型标称上限仅作参考，可手动超过。
-- **最大输出 Token 可调**：默认 4096，范围 256–131072；Ollama 映射 `num_predict`，OpenAI 兼容映射 `max_tokens`（推理模型 `max_completion_tokens`），Anthropic 兼容映射 `max_tokens`。
+- **最大输出 Token 可调**：默认 4096，范围 256–131072；Ollama 映射 `num_predict`，OpenAI 兼容默认映射 `max_tokens`（仅当服务端明确要求时自动回退 `max_completion_tokens`），Anthropic 兼容映射 `max_tokens`。
 - **远程模型卸载**：自建远程默认在新建会话/退出时释放；Ollama Cloud 自动跳过；支持手动“释放显存”。
 - **Ollama 0.40 能力**：`done_reason` 截断提示、`prompt_eval_cached_count` 缓存命中、云模型徽章、Think 档位、结构化输出。
 - **混合记忆检索**：关键词/IDF + embedding 余弦相似度，缓存于 `memory_embeddings` 表，失败自动回退关键词。
@@ -60,6 +60,8 @@
 > **0.18.3** 修复 OpenCode `MissingSessionID`、放开第三方图片/推理能力、支持上下文长度超过模型标称上限，并新增最大输出 Token 与 Think `max` 档位。
 >
 > **0.18.4** 移除模型名硬编码；Think `max` 原样传给 OpenAI 兼容服务；输出 Token 参数在服务端要求时自动从 `max_tokens` 回退到 `max_completion_tokens`。
+>
+> **0.18.5** 全量根治 Agent 中止/重试/会话竞态、命令与路径安全边界、SSRF 与归档穿越、第三方结构化输出与流式 usage、备份完整性与未来版本数据库保护、响应式布局与可访问性。无需迁移数据库，可直接覆盖 0.18.4。
 
 ## 界面预览
 
@@ -83,11 +85,11 @@
 
 | 平台 | 产物 | 说明 |
 |---|---|---|
-| Windows x64 | `Metona.Ollama.Setup.v0.18.4.exe` | NSIS 安装包；未签名，SmartScreen 可能提示 |
-| Linux x64 | `Metona.Ollama.v0.18.4-x86_64.AppImage` | 免安装，`chmod +x` 后运行 |
-| Linux x64 | `metona-ollama_0.18.4_amd64.deb` | Debian / Ubuntu 安装包 |
-| macOS x64 | `Metona.Ollama.v0.18.4-mac-x64.zip` | 未签名、未公证 |
-| macOS arm64 | `Metona.Ollama.v0.18.4-mac-arm64.zip` | Apple Silicon |
+| Windows x64 | `Metona.Ollama.Setup.v0.18.5.exe` | NSIS 安装包；未签名，SmartScreen 可能提示 |
+| Linux x64 | `Metona.Ollama.v0.18.5-x86_64.AppImage` | 免安装，`chmod +x` 后运行 |
+| Linux x64 | `metona-ollama_0.18.5_amd64.deb` | Debian / Ubuntu 安装包 |
+| macOS x64 | `Metona.Ollama.v0.18.5-mac-x64.zip` | 未签名、未公证 |
+| macOS arm64 | `Metona.Ollama.v0.18.5-mac-arm64.zip` | Apple Silicon |
 
 每个 Release 附带 `SHA256SUMS.txt`。macOS 首次打开如被拦截，可在“系统设置 → 隐私与安全性”中允许，或执行：
 
@@ -264,8 +266,8 @@ npm start
 ## 发布
 
 ```bash
-git tag v0.18.4
-git push origin v0.18.4
+git tag v0.18.5
+git push origin v0.18.5
 ```
 
 GitHub Actions 会构建 Windows / Linux / macOS 产物，生成 `SHA256SUMS.txt` 并创建 Release。发布流程见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#发布)。
@@ -298,7 +300,7 @@ GitHub Actions 会构建 Windows / Linux / macOS 产物，生成 `SHA256SUMS.txt
 <details>
 <summary><strong>上下文长度填多少？</strong></summary>
 
-默认 131072（128K）。可填 1024–4194304；Metona 会按模型 `context_length` 钳制后发送。云端模型可能忽略 `num_ctx`。
+默认 131072（128K）。可填 1024–4194304；Metona 实际发送设置值，不按模型标称 `context_length` 钳制；模型标称上限仅作参考，云端模型可能忽略 `num_ctx`。
 </details>
 
 <details>

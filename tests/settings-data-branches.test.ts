@@ -14,6 +14,10 @@ const hoisted = vi.hoisted(() => ({
   restoreSummary: vi.fn(),
   restoreMetrics: vi.fn(),
   restoreTrace: vi.fn(),
+  memoryRead: vi.fn(async () => ({ success: true, content: '' })),
+  memoryWrite: vi.fn(async () => ({ success: true })),
+  memoryBackup: vi.fn(async () => ({ success: true, existed: true, path: '/ws/MEMORY.md.bak-1' })),
+  saveSettingsBatch: vi.fn(async () => ({ success: true })),
 }));
 
 vi.mock('../src/renderer/components/toast.js', () => ({ showToast: hoisted.toast }));
@@ -55,6 +59,7 @@ const db = {
   getAllSessions: vi.fn(async () => [{ id: 's1', title: 't', model: 'm', messages: [], createdAt: 1, updatedAt: 2 }]),
   importSessions: vi.fn(async () => ({ imported: 1, skipped: 0 })),
   getSetting: vi.fn(async (_k: string, d: unknown) => d),
+  saveSettingsBatch: hoisted.saveSettingsBatch,
 };
 
 function bridge(overrides: Record<string, unknown> = {}) {
@@ -63,6 +68,11 @@ function bridge(overrides: Record<string, unknown> = {}) {
     dialog: { saveFile: hoisted.saveFile },
     fs: { writeFile: hoisted.writeFile, readFileBase64: hoisted.readFileBase64 },
     db,
+    memoryAccess: {
+      read: hoisted.memoryRead,
+      write: hoisted.memoryWrite,
+      backup: hoisted.memoryBackup,
+    },
     ollama: { listModels: vi.fn(async () => ({ models: [{ name: 'qwen3' }] })) },
     ...overrides,
   };
@@ -75,6 +85,10 @@ beforeEach(() => {
   (window as unknown as { metonaDesktop: unknown }).metonaDesktop = bridge();
   db.getAllSessions.mockResolvedValue([{ id: 's1', title: 't', model: 'm', messages: [], createdAt: 1, updatedAt: 2 }]);
   db.importSessions.mockResolvedValue({ imported: 1, skipped: 0 });
+  db.getSetting.mockImplementation(async (_k: string, d: unknown) => d);
+  hoisted.memoryRead.mockResolvedValue({ success: true, content: '' });
+  hoisted.memoryWrite.mockResolvedValue({ success: true });
+  hoisted.memoryBackup.mockResolvedValue({ success: true, existed: true, path: '/ws/MEMORY.md.bak-1' });
   hoisted.decrypt.mockResolvedValue({ sessions: [] });
   hoisted.encrypt.mockResolvedValue(new Blob(['x']));
   hoisted.writeFile.mockResolvedValue({ success: true });
@@ -205,5 +219,37 @@ describe('设置数据分支', () => {
     await populateSubAgentModels();
     await populateEmbeddingModels();
     expect((document.querySelector('#selectSubAgentModel') as HTMLSelectElement).options.length).toBeGreaterThan(1);
+  });
+
+  it('导出 v4 收集非敏感设置与 MEMORY', async () => {
+    db.getSetting.mockImplementation(async (key: string, defaultValue: unknown) => {
+      if (key === 'maxTurns') return 7;
+      if (key === 'searxng_auth_key') return 'SECRET';
+      return defaultValue;
+    });
+    hoisted.memoryRead.mockResolvedValueOnce({ success: true, content: '# METONA MEMORY\n' });
+    hoisted.prompt.mockResolvedValueOnce('pw');
+    await exportAllSessions();
+    const payload = hoisted.encrypt.mock.calls.at(-1)?.[0] as Record<string, unknown>;
+    expect(payload).toMatchObject({ backupVersion: 4, version: 3, memory: '# METONA MEMORY\n' });
+    expect(payload['settings']).toEqual([{ key: 'maxTurns', value: 7 }]);
+    expect(JSON.stringify(payload)).not.toContain('SECRET');
+  });
+
+  it('导入恶意设置被过滤，超大 MEMORY 跳过且不写文件', async () => {
+    hoisted.decrypt.mockResolvedValueOnce({
+      backupVersion: 4,
+      sessions: [],
+      settings: [
+        { key: 'searxng_auth_key', value: 'SECRET' },
+        { key: 'maxTurns', value: 'not-a-number' },
+        { key: 'unknown_key', value: true },
+      ],
+      memory: 'y'.repeat(5 * 1024 * 1024 + 1),
+    });
+    await importSessions('/tmp/a.metona');
+    expect(db.saveSettingsBatch).not.toHaveBeenCalled();
+    expect(hoisted.memoryWrite).not.toHaveBeenCalled();
+    expect(hoisted.toast).toHaveBeenCalledWith(expect.stringContaining('超过'), 'warning', 4000);
   });
 });

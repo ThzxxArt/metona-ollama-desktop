@@ -106,6 +106,7 @@ import {
 import { showPrompt, showConfirm, showHtmlConfirm } from '../src/renderer/components/prompt-modal.js';
 import { initToolConfirmModal, showToolConfirm } from '../src/renderer/components/tool-confirm-modal.js';
 import { initToolsModal, openToolsModal, closeToolsModal } from '../src/renderer/components/tools-modal.js';
+import { openModal, closeModal } from '../src/renderer/components/modal.js';
 import { state, KEYS } from '../src/renderer/state/state.js';
 import type { ToolCall } from '../src/renderer/types.js';
 
@@ -356,6 +357,74 @@ describe('header', () => {
     state.set(KEYS.API, undefined);
     await updateRunningModels();
     expect(el('#runningModels').textContent).toContain('无法获取运行信息');
+  });
+
+  it('响应式折叠控件切换并持久化布局状态', () => {
+    localStorage.removeItem('metona.layout.logCollapsed');
+    localStorage.removeItem('metona.layout.workspaceCollapsed');
+    const logPanel = el('#logPanel');
+    el('#btnToggleLog').click();
+    expect(logPanel.style.display).toBe('');
+    expect(localStorage.getItem('metona.layout.logCollapsed')).toBe('false');
+
+    el('#btnToggleLog').click();
+    expect(logPanel.style.display).toBe('none');
+    expect(localStorage.getItem('metona.layout.logCollapsed')).toBe('true');
+
+    el('#btnToggleWorkspace').click();
+    expect(el('#app').classList.contains('ws-drawer-open')).toBe(true);
+    el('#drawerBackdrop').click();
+    expect(el('#app').classList.contains('ws-drawer-open')).toBe(false);
+
+    el('#btnHeaderMore').click();
+    expect(el('#headerMoreMenu').hidden).toBe(false);
+    document.body.click();
+    expect(el('#headerMoreMenu').hidden).toBe(true);
+
+    window.dispatchEvent(new Event('resize'));
+    expect(el('#drawerBackdrop')).toBeTruthy();
+  });
+
+  it('宽屏布局、localStorage 异常与更多菜单收敛', () => {
+    localStorage.removeItem('metona.layout.logCollapsed');
+    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('quota');
+    });
+    expect(() => el('#btnToggleLog').click()).not.toThrow();
+    setItemSpy.mockRestore();
+
+    const getItemSpy = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('denied');
+    });
+    expect(() => window.dispatchEvent(new Event('resize'))).not.toThrow();
+    getItemSpy.mockRestore();
+
+    const originalMatchMedia = window.matchMedia;
+    window.matchMedia = ((query: string) => ({
+      matches: true,
+      media: query,
+      onchange: null,
+      addEventListener: noop,
+      removeEventListener: noop,
+      addListener: noop,
+      removeListener: noop,
+      dispatchEvent: () => false,
+    })) as unknown as typeof window.matchMedia;
+    Object.defineProperty(window, 'innerWidth', { value: 1300, writable: true, configurable: true });
+    window.dispatchEvent(new Event('resize'));
+
+    el('#btnToggleWorkspace').click();
+    expect(el('#app').classList.contains('workspace-collapsed')).toBe(true);
+    el('#btnToggleWorkspace').click();
+
+    el('#btnHeaderMore').click();
+    expect(el('#headerMoreMenu').hidden).toBe(false);
+    document.body.click();
+    expect(el('#headerMoreMenu').hidden).toBe(true);
+
+    window.matchMedia = originalMatchMedia;
+    Object.defineProperty(window, 'innerWidth', { value: 1024, writable: true, configurable: true });
+    window.dispatchEvent(new Event('resize'));
   });
 });
 
@@ -904,5 +973,62 @@ describe('tools-modal', () => {
     initToolsModal();
     openToolsModal();
     expect(el('#toolsModal').style.display).toBe('');
+  });
+});
+
+// ─────────────────────────── Modal 可访问性 ───────────────────────────
+
+describe('modal', () => {
+  it('设置 role/aria、聚焦、背景 inert、Esc 关闭并恢复焦点', () => {
+    for (const sel of [
+      '#settingsModal',
+      '#toolsModal',
+      '#toolConfirmModal',
+      '#tokenDashboardModal',
+      '#searxngModal',
+      '#lightbox',
+    ]) {
+      closeModal(el(sel));
+    }
+
+    const trigger = el<HTMLButtonElement>('#btnHelp');
+    trigger.focus();
+    const modal = el<HTMLElement>('#settingsModal');
+    openModal(modal, trigger);
+
+    expect(modal.getAttribute('role')).toBe('dialog');
+    expect(modal.getAttribute('aria-modal')).toBe('true');
+    const labelledBy = modal.getAttribute('aria-labelledby');
+    expect(labelledBy).toBeTruthy();
+    expect(document.getElementById(labelledBy!)?.textContent).toContain('设置');
+    expect(modal.style.display).toBe('');
+    expect(el('#app').hasAttribute('inert')).toBe(true);
+    expect(modal.contains(document.activeElement)).toBe(true);
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(modal.style.display).toBe('none');
+    expect(el('#app').hasAttribute('inert')).toBe(false);
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it('焦点陷阱在首尾元素之间循环', () => {
+    const modal = el<HTMLElement>('#settingsModal');
+    closeModal(modal);
+    openModal(modal, null);
+    const focusables = Array.from(
+      modal.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled])',
+      ),
+    );
+    expect(focusables.length).toBeGreaterThan(1);
+
+    focusables[focusables.length - 1].focus();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+    expect(document.activeElement).toBe(focusables[0]);
+
+    focusables[0].focus();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true }));
+    expect(document.activeElement).toBe(focusables[focusables.length - 1]);
+    closeModal(modal);
   });
 });

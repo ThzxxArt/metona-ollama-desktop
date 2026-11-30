@@ -342,8 +342,8 @@ describe('chat-area 渲染', () => {
       { name: 'git', arguments: { action: 'status' }, result: null, status: 'pending', timestamp: 5 },
       {
         name: 'browser',
-        arguments: { url: 'u', selector: 's', source: 'src', destination: 'dst' },
-        result: null,
+        arguments: { url: 'u', selector: 's', source: 'src', destination: 'dst', action: 'screenshot' },
+        result: { success: true, png: 'BASE64_SHOULD_NOT_RENDER', width: 1280, height: 720 },
         status: 'success',
         timestamp: 6,
       },
@@ -395,8 +395,10 @@ describe('chat-area 渲染', () => {
     expect(assistantMsg.querySelector('.tool-calls-summary')?.textContent).toContain('✅2');
     expect(assistantMsg.querySelector('.tool-calls-summary')?.textContent).toContain('❌1');
     expect(assistantMsg.querySelector('.tool-calls-summary')?.textContent).toContain('+1');
-    expect(assistantMsg.querySelector('.tool-call-error')?.textContent).toContain('denied');
+    expect(assistantMsg.querySelector('.tool-call-error-message')?.textContent).toContain('denied');
     expect(assistantMsg.textContent).toContain('用户取消了操作');
+    expect(assistantMsg.querySelector('.tool-browser-card-meta')?.textContent).toContain('1280 × 720');
+    expect(assistantMsg.innerHTML).not.toContain('BASE64_SHOULD_NOT_RENDER');
     expect(assistantMsg.textContent).toContain('a.mp4');
     expect(assistantMsg.querySelector('.msg-stats')).not.toBeNull();
 
@@ -793,6 +795,91 @@ describe('chat-area 流式更新', () => {
 
 // ─────────────────────────── 对话内搜索 ───────────────────────────
 
+describe('chat-area 折叠与浏览器卡片', () => {
+  it('系统提示词/思考/工具调用折叠头可点击切换 aria-expanded', () => {
+    state.set('_lastSystemPrompt', 'system prompt');
+    const toolCalls = [
+      { name: 'read_file', arguments: { path: 'a' }, result: { success: true }, status: 'success', timestamp: 1 },
+    ] as ChatMessage['toolCalls'];
+    state.set(KEYS.CURRENT_SESSION, makeSession([msg('assistant', 'hi', { think: 'thinking', toolCalls })]));
+    renderMessages();
+    const sysHeader = el('.system-prompt-header');
+    sysHeader.click();
+    expect(sysHeader.getAttribute('aria-expanded')).toBe('true');
+    sysHeader.click();
+    expect(sysHeader.getAttribute('aria-expanded')).toBe('false');
+
+    const thinkHeader = el('.think-header');
+    thinkHeader.click();
+    expect(thinkHeader.getAttribute('aria-expanded')).toBe('false');
+    thinkHeader.click();
+    expect(thinkHeader.getAttribute('aria-expanded')).toBe('true');
+
+    const toolToggle = el('.tool-calls-toggle');
+    toolToggle.click();
+    expect(toolToggle.getAttribute('aria-expanded')).toBe('true');
+    toolToggle.click();
+    expect(toolToggle.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('折叠头支持 Enter/Space 键盘切换', () => {
+    state.set('_lastSystemPrompt', 'keyboard prompt');
+    state.set(KEYS.CURRENT_SESSION, makeSession([msg('assistant', 'hi')]));
+    renderMessages();
+    const header = el('.system-prompt-header');
+    header.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    expect(header.getAttribute('aria-expanded')).toBe('true');
+    header.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+    expect(header.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('JSON 高亮与工具结果复制按钮', async () => {
+    expect(highlightJsonContent('{"a":1,"b":[true,null]}')).toContain('json-key');
+    expect(highlightJsonContent('not json')).toContain('not json');
+
+    const scope = document.createElement('div');
+    const pre = document.createElement('pre');
+    pre.className = 'tool-result-content';
+    pre.textContent = '{"x":1}';
+    scope.appendChild(pre);
+    addToolResultHighlighting(scope);
+    expect(pre.querySelector('.code-copy-btn')).not.toBeNull();
+    expect(pre.innerHTML).toContain('json-key');
+
+    const btn = pre.querySelector('.code-copy-btn') as HTMLButtonElement;
+    btn.click();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith(expect.stringContaining('"x": 1'));
+    pre.dispatchEvent(new MouseEvent('mouseenter'));
+    expect(btn.style.opacity).toBe('1');
+    pre.dispatchEvent(new MouseEvent('mouseleave'));
+    expect(btn.style.opacity).toBe('0');
+  });
+
+  it('renderBrowserToolResult 覆盖 screenshot/extract/普通操作', async () => {
+    const { renderBrowserToolResult } = await import('../src/renderer/components/chat-area.js');
+    const screenshot = renderBrowserToolResult({ png: 'SECRET', width: 800, height: 600 }, 'screenshot');
+    expect(screenshot).toContain('已截图');
+    expect(screenshot).toContain('800 × 600');
+    expect(screenshot).not.toContain('SECRET');
+
+    const unknownSize = renderBrowserToolResult({ screenshot: true }, '');
+    expect(unknownSize).toContain('尺寸未知');
+
+    const extract = renderBrowserToolResult(
+      { text: 'x'.repeat(600), title: 'T', url: 'https://e.test', links: ['a', 'b'] },
+      'extract',
+    );
+    expect(extract).toContain('600 字');
+    expect(extract).toContain('2 个链接');
+    expect(extract).toContain('…');
+
+    const plain = renderBrowserToolResult({}, 'click');
+    expect(plain).toContain('浏览器操作完成');
+    expect(plain).toContain('click');
+  });
+});
+
 describe('chat-area 搜索', () => {
   beforeEach(() => {
     state.set(KEYS.CURRENT_SESSION, makeSession([msg('user', 'hello world'), msg('assistant', 'hello again')]));
@@ -825,6 +912,41 @@ describe('chat-area 搜索', () => {
     expect(el('#searchBar').style.display).toBe('none');
     expect(el('#searchInput').value).toBe('');
     expect(document.querySelectorAll('.search-highlight').length).toBe(0);
+  });
+
+  it('同一文本节点多次匹配、跨节点不漏匹配，清除后保留原文', () => {
+    state.set(
+      KEYS.CURRENT_SESSION,
+      makeSession([msg('user', 'alpha alpha alpha'), msg('assistant', 'alpha beta alpha')]),
+    );
+    renderMessages();
+    el('#btnSearch').click();
+    const input = el<HTMLInputElement>('#searchInput');
+    input.value = 'alpha';
+    input.dispatchEvent(new Event('input'));
+
+    expect(el('#searchCount').textContent).toBe('1/5');
+    expect(document.querySelectorAll('.search-highlight').length).toBe(5);
+    expect(document.querySelectorAll('.search-highlight-current').length).toBe(1);
+
+    el('#searchClose').click();
+    expect(document.querySelectorAll('.search-highlight').length).toBe(0);
+    const text = el('#messagesContainer').textContent || '';
+    expect(text).toContain('alpha alpha alpha');
+    expect(text).toContain('alpha beta alpha');
+  });
+
+  it('无匹配时 next/prev 与 Esc 不抛错', () => {
+    el('#btnSearch').click();
+    const input = el<HTMLInputElement>('#searchInput');
+    input.value = 'zzz-no-match';
+    input.dispatchEvent(new Event('input'));
+    expect(el('#searchCount').textContent).toBe('无匹配');
+    el('#searchNext').click();
+    el('#searchPrev').click();
+    expect(el('#searchCount').textContent).toBe('无匹配');
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(el('#searchBar').style.display).toBe('none');
   });
 
   it('无匹配与空查询状态', () => {
@@ -1195,7 +1317,116 @@ describe('input-area 发送', () => {
 
 // ─────────────────────────── input-area 附件 ───────────────────────────
 
-describe('input-area 附件', () => {
+describe('input-area 附件与会话所有权', () => {
+  it('Ctrl+Enter 只触发一次发送', async () => {
+    const session = makeSession([], { title: '新会话', model: 'test-model' });
+    state.set(KEYS.CURRENT_SESSION, session);
+    el<HTMLTextAreaElement>('#chatInput').value = 'once';
+    el<HTMLTextAreaElement>('#chatInput').dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true }),
+    );
+    await new Promise((r) => setTimeout(r, 20));
+    expect(hoisted.runAgentLoop).toHaveBeenCalledTimes(1);
+    expect(hoisted.runAgentLoop.mock.calls[0][0]).toBe('once');
+  });
+
+  it('运行中切换会话：旧回调写入旧会话，不污染新会话', async () => {
+    const oldSession = makeSession([], { id: 'old-session', title: '旧会话', model: 'test-model' });
+    state.set(KEYS.CURRENT_SESSION, oldSession);
+    let releaseRun: (() => void) | null = null;
+    hoisted.runAgentLoop.mockImplementation(
+      async (_c: string, _i: string[], _h: unknown, cb: Record<string, (...args: never[]) => unknown>) => {
+        hoisted.lastCallbacks = cb;
+        await new Promise<void>((resolve) => {
+          releaseRun = resolve;
+        });
+      },
+    );
+
+    el<HTMLTextAreaElement>('#chatInput').value = 'long task';
+    const pending = sendMessage();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(hoisted.lastCallbacks).not.toBeNull();
+
+    const newSession = makeSession([], { id: 'new-session', title: '新会话', model: 'test-model' });
+    state.set(KEYS.CURRENT_SESSION, newSession);
+
+    const callbacks = hoisted.lastCallbacks as {
+      onContent: (text: string) => void;
+      onDone: (text: string) => Promise<void>;
+    };
+    callbacks.onContent('partial');
+    await callbacks.onDone('finished');
+    releaseRun?.();
+    await pending;
+
+    expect(oldSession.messages.some((m) => m.content === 'finished')).toBe(true);
+    expect(newSession.messages).toHaveLength(0);
+    expect(hoisted.saveSession).toHaveBeenCalledWith(expect.objectContaining({ id: 'old-session' }));
+    expect(state.get(KEYS.CURRENT_SESSION)).toBe(newSession);
+  });
+  it('文件类型图标与文本扩展名判定覆盖', async () => {
+    // 清理前序用例可能遗留的附件
+    for (let i = 0; i < 30; i++) {
+      const stale = el('#filePreview').querySelector('.remove-file') as HTMLElement | null;
+      if (!stale) break;
+      stale.click();
+    }
+    const names = [
+      'Dockerfile',
+      'Makefile',
+      'a.py',
+      'a.ts',
+      'a.java',
+      'a.go',
+      'a.rs',
+      'a.sh',
+      'a.html',
+      'a.css',
+      'a.json',
+      'a.csv',
+      'a.log',
+      'a.unknown',
+    ];
+    hoisted.openFile.mockResolvedValue(names.map((name) => `/tmp/${name}`));
+    hoisted.readFile.mockResolvedValue({ success: true, content: 'x' });
+    el('#btnAttachFile').click();
+    await new Promise((r) => setTimeout(r, 30));
+    const preview = el('#filePreview');
+    expect(preview.querySelectorAll('.file-chip').length).toBe(13);
+    expect(preview.textContent).toContain('🐳');
+    expect(preview.textContent).toContain('🔨');
+    expect(preview.textContent).toContain('🐍');
+    expect(preview.textContent).toContain('📄');
+    expect(el('#messagesContainer').textContent).toContain('不是支持的文本/代码文件');
+    // 清理 pendingFiles，避免污染后续用例
+    for (let i = 0; i < 20; i++) {
+      const remove = preview.querySelector('.remove-file') as HTMLElement | null;
+      if (!remove) break;
+      remove.click();
+    }
+  });
+
+  it('Ctrl+Shift+C 复制最后一条 AI 回复', async () => {
+    state.set(KEYS.CURRENT_SESSION, makeSession([msg('assistant', 'last answer')]));
+    document.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'C', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }),
+    );
+    await new Promise((r) => setTimeout(r, 10));
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith('last answer');
+  });
+
+  it('Think 档位下拉更新 state', () => {
+    const select = el<HTMLSelectElement>('#selectThinkLevel');
+    select.value = 'high';
+    select.dispatchEvent(new Event('change'));
+    expect(state.get('thinkLevel')).toBe('high');
+    expect(state.get('thinkEnabled')).toBe(true);
+    select.value = 'off';
+    select.dispatchEvent(new Event('change'));
+    expect(state.get('thinkEnabled')).toBe(false);
+  });
+
   it('文件选择：成功预览、重复、非文本、读取失败、超限与移除', async () => {
     hoisted.openFile.mockResolvedValue(['/tmp/note.md', '/tmp/bin.exe', '/tmp/fail.md', '/tmp/big.md']);
     hoisted.readFile
@@ -1234,7 +1465,7 @@ describe('input-area 附件', () => {
     (window as unknown as { metonaDesktop?: unknown }).metonaDesktop = bridge;
   });
 
-  it('文件消息注入内容并剥离注释/截断', async () => {
+  it('文件消息保留注释并按预算截断', async () => {
     const jsContent = `// comment line\nconst x = 1;\n/* block */\n${'const y = 2;\n'.repeat(200)}`;
     hoisted.openFile.mockResolvedValue(['/tmp/app.js']);
     hoisted.readFile.mockResolvedValue({ success: true, content: jsContent });
@@ -1252,8 +1483,9 @@ describe('input-area 附件', () => {
     expect(live.title).toBe('[文件: app.js]');
     const apiContent = hoisted.runAgentLoop.mock.calls[0][0] as string;
     expect(apiContent).toContain('app.js');
-    expect(apiContent).not.toContain('comment line');
-    expect(apiContent).not.toContain('block');
+    // 不再做朴素注释剥离：注释必须原样保留，避免破坏字符串中的 //。
+    expect(apiContent).toContain('comment line');
+    expect(apiContent).toContain('block');
   });
 
   it('图片：不支持时提示，成功预览与移除，发送注入 images', async () => {
@@ -1497,7 +1729,7 @@ describe('input-area 命令', () => {
     expect(hoisted.saveSession).toHaveBeenCalled();
     const content = hoisted.runAgentLoop.mock.calls.at(-1)![0] as string;
     expect(content).toContain('a.js');
-    expect(content).not.toContain('// c');
+    expect(content).toContain('// c');
     expect(hoisted.runAgentLoop.mock.calls.at(-1)![1]).toContain('vf');
 
     const cb = hoisted.lastCallbacks!;

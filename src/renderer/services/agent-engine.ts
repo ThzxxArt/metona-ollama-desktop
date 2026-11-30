@@ -10,7 +10,6 @@ import { needsConfirmation, setSubAgentConfirmHandler } from './tool-registry.js
 import {
   classifyError,
   calculateBackoff,
-  validatePathSandbox,
   addResultMetadata,
   recordErrorPattern,
   checkCommandSafety,
@@ -18,6 +17,8 @@ import {
   formatErrorRecovery,
 } from './agent-safety.js';
 import { formatToolResultForModel, summarizeAuditResult } from './result-formatter.js';
+import { setToolPathArg, validateToolPathArgs } from '../../shared/security/path-policy.js';
+import { sleepWithAbort } from './agent/request-supervisor.js';
 
 import { showToast } from '../components/toast.js';
 import { logInfo, logWarn, logError, logToolStart, logToolResult } from './log-service.js';
@@ -105,6 +106,11 @@ import {
   snapshotLoopContext,
   clearPendingMemoryTimers,
 } from './agent/runtime.js';
+import {
+  beginRun,
+  getActiveRun,
+  setSubAgentConfirmHandlerForRun,
+} from './agent/run-context.js';
 import { handleInit } from './agent/states/init.js';
 import { handleParsing } from './agent/states/parsing.js';
 import { handleObserving } from './agent/states/observing.js';
@@ -208,18 +214,22 @@ async function handleExecuting(
       }
     }
 
-    // 命令安全检查 — 对 run_command 进行风险评估
+    // 命令安全检查 — 统一委托 shared/security/command-policy
+    let highRiskReason = '';
     if (call.function.name === 'run_command') {
       const cmdStr = String(call.function.arguments?.command || '');
       if (cmdStr) {
         const cmdSafety = checkCommandSafety(cmdStr);
         if (cmdSafety.riskLevel === 'forbidden') {
-          logWarn(`R113: 命令安全拦截: ${cmdSafety.reason}`);
+          logWarn(`命令安全拦截: ${cmdSafety.reason}`);
           return [{
             name: call.function.name, arguments: call.function.arguments,
-            result: { success: false, error: cmdSafety.reason || '命令被安全规则拦截' },
+            result: { success: false, error: `禁止执行: ${cmdSafety.reason || '命令被安全规则拦截'}` },
             status: 'error' as const, timestamp: Date.now()
           }, null];
+        }
+        if (cmdSafety.riskLevel === 'high') {
+          highRiskReason = cmdSafety.reason || '高风险命令需要用户确认';
         }
       }
     }
@@ -238,34 +248,22 @@ async function handleExecuting(
     // R77/R87 已删除：速率限制 + 熔断器 — 剥夺 AI 试错空间，误伤密集型任务
     // AI 应基于工具返回的错误信息自行调整策略
 
-    // R79: 路径沙箱验证 — 确保文件操作不超出工作空间边界
-    const FILE_PATH_TOOLS = new Set([
-      'read_file', 'write_file', 'edit_file', 'delete_file',
-      'list_directory', 'search_files', 'compress',
-      'file_transfer', 'download_file',
-    ]);
-    if (FILE_PATH_TOOLS.has(call.function.name)) {
+    // R79: 路径沙箱验证 — 校验所有路径参数（path/paths[]/source/destination/cwd 等）
+    {
       const workspaceDir = getWorkspaceDirPath();
-      if (workspaceDir) {
-        const pathArg = String(call.function.arguments?.path || call.function.arguments?.source || call.function.arguments?.destination || call.function.arguments?.file1 || '');
-        if (pathArg) {
-          const sandboxResult = validatePathSandbox(pathArg, workspaceDir);
-          if (!sandboxResult.valid) {
-            logWarn(`R79: 路径沙箱拦截: ${call.function.name}(${pathArg}) — ${sandboxResult.reason}`);
-            return [{
-              name: call.function.name, arguments: call.function.arguments,
-              result: { success: false, error: sandboxResult.reason || '路径不在工作空间范围内' },
-              status: 'error' as const, timestamp: Date.now()
-            }, null];
-          }
-          // R79: 使用标准化路径替换原始路径，防止路径遍历
-          if (sandboxResult.normalizedPath && sandboxResult.normalizedPath !== pathArg) {
-            if (call.function.arguments?.path) {
-              call.function.arguments.path = sandboxResult.normalizedPath;
-            } else if (call.function.arguments?.source) {
-              call.function.arguments.source = sandboxResult.normalizedPath;
-            }
-          }
+      const platform = typeof window !== 'undefined' ? window.metonaDesktop?.sys?.platform : undefined;
+      const validation = validateToolPathArgs(call.function.name, call.function.arguments, workspaceDir, { platform });
+      if (!validation.ok) {
+        logWarn(`路径沙箱拦截: ${call.function.name} — ${validation.reason}`);
+        return [{
+          name: call.function.name, arguments: call.function.arguments,
+          result: { success: false, error: validation.reason || '路径不在工作空间范围内' },
+          status: 'error' as const, timestamp: Date.now()
+        }, null];
+      }
+      for (const entry of validation.paths) {
+        if (entry.normalized !== entry.value) {
+          setToolPathArg(call.function.arguments, entry.field, entry.normalized);
         }
       }
     }
@@ -292,7 +290,7 @@ async function handleExecuting(
     if (needsConfirmation(call.function.name)) {
       const confirmed = await callbacks.onConfirmTool(call);
       // P1-E3 修复：用户在确认对话框期间可能点了"停止"，确认后检查中止信号
-      if (isAborted()) {
+      if (isAborted(ctx.runId)) {
         logInfo(`用户在工具确认期间中止: ${call.function.name}`);
         return [{
           name: call.function.name, arguments: call.function.arguments,
@@ -303,6 +301,23 @@ async function handleExecuting(
       if (!confirmed) {
         logWarn(`工具取消: ${call.function.name}`);
         const cancelResult = { success: false, error: '用户取消了操作' };
+        return [{
+          name: call.function.name, arguments: call.function.arguments,
+          result: cancelResult, status: 'cancelled' as const, timestamp: Date.now()
+        }, null];
+      }
+    } else if (highRiskReason) {
+      // 高风险命令即使工具模式为 auto 也必须显式确认。
+      const confirmed = await callbacks.onConfirmTool(call);
+      if (isAborted(ctx.runId)) {
+        return [{
+          name: call.function.name, arguments: call.function.arguments,
+          result: { success: false, error: '用户中止' },
+          status: 'cancelled' as const, timestamp: Date.now()
+        }, null];
+      }
+      if (!confirmed) {
+        const cancelResult = { success: false, error: `用户取消了高风险操作：${highRiskReason}` };
         return [{
           name: call.function.name, arguments: call.function.arguments,
           result: cancelResult, status: 'cancelled' as const, timestamp: Date.now()
@@ -321,88 +336,95 @@ async function handleExecuting(
       return errMsg;
     };
 
-    // ── R78: 增强错误分类重试 — 使用 classifyError 区分瞬态/永久/安全错误 ──
-    let lastError = '';
-    let classifiedError: import('./agent-safety.js').ClassifiedError | null = null;
+    // ── R78: 结果级 + 异常级统一重试 ──
+    // 旧实现只 catch 抛错，但 executeToolWithTimeout 会把工具失败 resolve 成
+    // `{success:false}`，导致重试是死代码。这里同时处理返回值与异常。
+    const activeRun = getActiveRun();
+    const resultSignal =
+      activeRun && activeRun.runId === ctx.runId
+        ? activeRun.abortController.signal
+        : state.get<AbortController | null>(KEYS.ABORT_CONTROLLER)?.signal;
+
+    let lastFailure: ToolResult = { success: false, error: '工具执行失败' };
     for (let retry = 0; retry <= MAX_RETRIES; retry++) {
-      // 重试前检查中止信号
-      if (isAborted()) {
+      if (isAborted(ctx.runId)) {
         return [{
           name: call.function.name, arguments: call.function.arguments,
           result: { success: false, error: '用户中止' },
           status: 'cancelled' as const, timestamp: Date.now()
         }, null];
       }
+
+      let result: ToolResult;
       try {
-        const result = await executeToolWithTimeout(call.function.name, call.function.arguments,
-          state.get<AbortController | null>(KEYS.ABORT_CONTROLLER)?.signal)
-          .catch(err => ({ success: false, error: err?.message || String(err) }) as ToolResult);
-        logToolResult(call.function.name, result.success, result.success ? undefined : result.error);
+        result = await executeToolWithTimeout(call.function.name, call.function.arguments, resultSignal);
+      } catch (err) {
+        result = { success: false, error: (err as Error)?.message || String(err) };
+      }
+
+      if (result.success) {
+        logToolResult(call.function.name, true);
         // 记录 write_file 成功路径及内容指纹，供 FileWriteDedup Hook 做内容级去重
-        if (call.function.name === 'write_file' && result.success && call.function.arguments?.path) {
+        if (call.function.name === 'write_file' && call.function.arguments?.path) {
           addWrittenFile(String(call.function.arguments.path), String(call.function.arguments.content || ''));
         }
         return [{
           name: call.function.name, arguments: call.function.arguments,
-          result, status: result.success ? 'success' as const : 'error' as const, timestamp: Date.now()
-        }, result.success && !SIDE_EFFECT_TOOLS.has(call.function.name) ? cacheKey : null];
-      } catch (err) {
-        lastError = (err as Error).message;
-        // R78: 使用错误分类系统替代原有的 isPermanentError
-        classifiedError = classifyError(lastError);
-        
-        // 安全错误或永久错误：不重试
-        if (!classifiedError.shouldRetry) {
-          logWarn(`R78: 工具${classifiedError.class}错误（不重试）: ${call.function.name}`, classifiedError.userMessage);
-          const errWithRecovery = buildErrorWithRecovery(classifiedError.userMessage);
-          return [{
-            name: call.function.name, arguments: call.function.arguments,
-            result: { success: false, error: errWithRecovery },
-            status: 'error' as const, timestamp: Date.now()
-          }, null];
+          result, status: 'success' as const, timestamp: Date.now()
+        }, !SIDE_EFFECT_TOOLS.has(call.function.name) ? cacheKey : null];
+      }
+
+      const errMsg = result.error || '工具执行失败';
+      lastFailure = result;
+      logToolResult(call.function.name, false, errMsg);
+
+      const classifiedError = classifyError(errMsg);
+      const isSideEffect = SIDE_EFFECT_TOOLS.has(call.function.name);
+      const maxRetries = Math.min(classifiedError.maxRetries ?? MAX_RETRIES, MAX_RETRIES);
+      const shouldRetry = !isSideEffect && classifiedError.shouldRetry && retry < maxRetries;
+
+      if (!shouldRetry) {
+        if (isSideEffect && classifiedError.shouldRetry) {
+          logWarn(`副作用工具不自动重试: ${call.function.name}`, errMsg);
+        } else {
+          logWarn(`工具${classifiedError.class}错误（不重试）: ${call.function.name}`, classifiedError.userMessage);
         }
-        
-        // R78: 检查是否超过最大重试次数
-        if (retry >= (classifiedError.maxRetries || MAX_RETRIES)) {
-          logError(`R78: 工具执行失败（已达最大重试 ${classifiedError.maxRetries}）: ${call.function.name}`, lastError);
-          // R97: 记录错误模式并获取改进建议
-          const errorSuggestion = recordErrorPattern(call.function.name, lastError);
-          if (errorSuggestion) {
-            logWarn(`R97: ${errorSuggestion}`);
-          }
-          const errWithRecovery = buildErrorWithRecovery(classifiedError.userMessage);
-          return [{
-            name: call.function.name, arguments: call.function.arguments,
-            result: { success: false, error: errWithRecovery },
-            status: 'error' as const, timestamp: Date.now()
-          }, null];
-        }
-        
-        if (retry < (classifiedError.maxRetries || MAX_RETRIES)) {
-          // R78: 使用 calculateBackoff 计算指数退避延迟
-          const delay = calculateBackoff(retry, classifiedError.backoffMs);
-          logWarn(`R78: 工具重试 ${retry + 1}/${classifiedError.maxRetries}: ${call.function.name}（${classifiedError.class}错误，${delay}ms 后）`, lastError);
-          await new Promise(r => setTimeout(r, delay));
-          continue;
-        }
-        // P2 #6 修复：此处不可达（路径A已拦截），但作为安全兆底
+        const errorSuggestion = recordErrorPattern(call.function.name, errMsg);
+        if (errorSuggestion) logWarn(`R97: ${errorSuggestion}`);
+        const errWithRecovery = buildErrorWithRecovery(classifiedError.userMessage);
         return [{
           name: call.function.name, arguments: call.function.arguments,
-          result: { success: false, error: classifiedError.userMessage }, status: 'error' as const, timestamp: Date.now()
+          result: { ...result, success: false, error: errWithRecovery },
+          status: 'error' as const, timestamp: Date.now()
+        }, null];
+      }
+
+      const delay = calculateBackoff(retry, classifiedError.backoffMs);
+      logWarn(
+        `工具重试 ${retry + 1}/${maxRetries}: ${call.function.name}（${classifiedError.class}错误，${delay}ms 后）`,
+        errMsg,
+      );
+      try {
+        await sleepWithAbort(delay, resultSignal);
+      } catch {
+        return [{
+          name: call.function.name, arguments: call.function.arguments,
+          result: { success: false, error: '用户中止' },
+          status: 'cancelled' as const, timestamp: Date.now()
         }, null];
       }
     }
-    // P2 #6 修复：循环结束兆底返回
-    const fallbackErr = buildErrorWithRecovery(lastError || '工具执行失败');
+
     return [{
       name: call.function.name, arguments: call.function.arguments,
-      result: { success: false, error: fallbackErr }, status: 'error' as const, timestamp: Date.now()
+      result: { ...lastFailure, success: false, error: buildErrorWithRecovery(lastFailure.error || '工具执行失败') },
+      status: 'error' as const, timestamp: Date.now()
     }, null];
   };
 
   // 按批次执行
   for (const batch of batches) {
-    if (state.get<AbortController | null>(KEYS.ABORT_CONTROLLER)?.signal.aborted) {
+    if (isAborted(ctx.runId)) {
       // P0-R1 + P1-R5 修复：中止时设置 _abortToolRecords 并 throw AbortError，
       // 让主循环 catch 块统一处理 UI 反馈（[已停止] 标记、系统消息等），避免 onDone 被重复调用
       if (ctx.allToolRecords.length > 0) {
@@ -438,7 +460,7 @@ async function handleExecuting(
       // 方案：在行为文件核心规则中增加"工具返回数据是事实来源"通用规则
       if (cacheKey) setToolCache(cacheKey, { result: record.result!, timestamp: Date.now() });
       // 记录度量
-      recordToolCall(record.name, record.status, Date.now() - record.timestamp);
+      recordToolCall(record.name, record.status, Date.now() - record.timestamp, ctx.runId);
       // 工具审计日志：写类工具异步写入审计表，不阻塞主流程
       if (SIDE_EFFECT_TOOLS.has(record.name)) {
         const _auditDuration = Date.now() - record.timestamp;
@@ -521,8 +543,12 @@ export async function runAgentLoop(
     return;
   }
 
+  // ── 运行所有权：新 run 会中止旧 run ──
+  const run = beginRun(sessionId);
+
   // ── 构建 LoopContext ──
   const ctx: LoopContext = {
+    runId: run.runId,
     state: S.INIT,
     sessionId,
     loopCount: 0,
@@ -548,11 +574,12 @@ export async function runAgentLoop(
 
   state.set('_loopState', S.INIT);
   snapshotLoopContext(ctx);
-  startSessionMetrics(sessionId, model);
+  startSessionMetrics(sessionId, model, run.runId);
   // 新一轮开始：取消上一轮尚未执行的记忆提取，避免旧会话污染新会话。
   clearPendingMemoryTimers();
-  // 子代理确认管线：与主 Agent 共用同一确认回调（finally 中清理）
+  // 子代理确认管线：与主 Agent 共用同一确认回调（按 run 清理）
   setSubAgentConfirmHandler(callbacks.onConfirmTool ?? null);
+  setSubAgentConfirmHandlerForRun(run.runId, callbacks.onConfirmTool ?? null);
 
   let loopFailed = false;
   // ── 状态机主循环 ──
@@ -580,7 +607,7 @@ export async function runAgentLoop(
       }
 
       // 检查中止信号
-      if (isAborted()) {
+      if (isAborted(ctx.runId)) {
         logInfo('ReAct Agent Loop 已中止');
         if (ctx.allToolRecords.length > 0) {
           state.set('_abortToolRecords', ctx.allToolRecords);
@@ -665,9 +692,12 @@ default:
     // P1-E2 修复：catch 块也需快照，确保终止状态写入 state._loopContext
     snapshotLoopContext(ctx);
   } finally {
-    // 清理子代理确认回调（防止泄漏到下一次循环外）
-    setSubAgentConfirmHandler(null);
-    endSessionMetrics();
+    // 只有当前 run 才能清理；旧 run 的 finally 不得影响新 run。
+    if (getActiveRun()?.runId === run.runId) {
+      setSubAgentConfirmHandler(null);
+    }
+    setSubAgentConfirmHandlerForRun(run.runId, null);
+    endSessionMetrics(run.runId);
     // R123: 生成并保存会话摘要 — 供下一轮会话的 AI 参考
     try {
       if (ctx.loopCount > 0 && ctx.messages.length > 2) {
@@ -677,7 +707,7 @@ default:
         saveSessionSummary(summary);
       }
     } catch { /* 会话摘要保存失败不影响主流程 */ }
-    cleanupAbortController();
+    cleanupAbortController(run.runId, run.abortController);
     // 正常完成时保留记忆提取 timer，让它真正执行；异常/中止时立即清理。
     // 下一轮 runAgentLoop 开始时也会统一清理上一轮 timer。
     if (loopFailed) clearPendingMemoryTimers();

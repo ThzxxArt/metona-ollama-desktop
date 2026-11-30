@@ -5,6 +5,7 @@ const hoisted = vi.hoisted(() => ({
     provider: 'openai' as 'openai' | 'anthropic' | 'ollama',
     openaiUrl: 'https://api.openai.com',
     anthropicUrl: 'https://api.anthropic.com',
+    anthropicAuthMode: 'x-api-key' as 'x-api-key' | 'bearer' | 'both',
     contextLength: 131072,
     maxOutputTokens: 4096,
     requestTimeoutMs: 900_000,
@@ -57,6 +58,7 @@ beforeEach(() => {
     provider: 'openai',
     openaiUrl: 'https://api.openai.com',
     anthropicUrl: 'https://api.anthropic.com',
+    anthropicAuthMode: 'x-api-key',
     contextLength: 131072,
     maxOutputTokens: 4096,
     requestTimeoutMs: 900_000,
@@ -96,11 +98,31 @@ describe('OpenAI 兼容适配器', () => {
     });
   });
 
-  it('模型能力推断与上下文展示', async () => {
-    await expect(openai.showModel('gpt-4o')).resolves.toMatchObject({
+  it('模型能力推断与上下文展示不伪造用户设置', async () => {
+    const info = await openai.showModel('gpt-4o');
+    expect(info).toMatchObject({
       capabilities: expect.arrayContaining(['completion', 'tools', 'vision', 'thinking']),
-      model_info: { 'provider.context_length': 131072 },
+      model_info: {},
     });
+    expect(info.model_info?.['provider.context_length']).toBeUndefined();
+  });
+
+  it('服务端返回真实 context_length 时展示该值', async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({
+        data: [
+          { id: 'gpt-4o', context_length: 128000 },
+          { id: 'gpt-window', context_window: 64000 },
+          { id: 'no-context' },
+        ],
+      }),
+    );
+    await expect(openai.listModels()).resolves.toEqual({
+      models: [{ name: 'gpt-4o' }, { name: 'gpt-window' }, { name: 'no-context' }],
+    });
+    expect((await openai.showModel('gpt-4o')).model_info).toEqual({ 'provider.context_length': 128000 });
+    expect((await openai.showModel('gpt-window')).model_info).toEqual({ 'provider.context_length': 64000 });
+    expect((await openai.showModel('no-context')).model_info).toEqual({});
   });
 
   it('非流式聊天转换工具调用与用量', async () => {
@@ -152,7 +174,7 @@ describe('OpenAI 兼容适配器', () => {
       message: {
         content: '好的',
         thinking: '先思考',
-        tool_calls: [{ function: { name: 'read_file', arguments: { path: 'a.txt' } } }],
+        tool_calls: [{ id: 'c1', function: { name: 'read_file', arguments: { path: 'a.txt' } } }],
       },
     });
 
@@ -194,7 +216,7 @@ describe('OpenAI 兼容适配器', () => {
       eval_count: 4,
       prompt_eval_count: 8,
       message: {
-        tool_calls: [{ function: { name: 'read_file', arguments: { path: 'a.txt' } } }],
+        tool_calls: [{ id: 'c1', function: { name: 'read_file', arguments: { path: 'a.txt' } } }],
       },
     });
   });
@@ -282,10 +304,10 @@ describe('Anthropic 兼容适配器', () => {
     await expect(anthropic.listModels()).resolves.toEqual({ models: [{ name: 'claude-sonnet-4-5' }] });
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe('https://api.anthropic.com/v1/models');
-    expect(init.headers).toMatchObject({
+    expect(init.headers).toEqual({
+      'Content-Type': 'application/json',
       'x-api-key': 'sk-test',
       'anthropic-version': '2023-06-01',
-      Authorization: 'Bearer sk-test',
     });
   });
 
@@ -338,7 +360,7 @@ describe('Anthropic 兼容适配器', () => {
       message: {
         content: '答案',
         thinking: '推理',
-        tool_calls: [{ function: { name: 'read_file', arguments: { path: 'a.txt' } } }],
+        tool_calls: [{ id: 'tool_1', function: { name: 'read_file', arguments: { path: 'a.txt' } } }],
       },
     });
 
@@ -394,7 +416,7 @@ describe('Anthropic 兼容适配器', () => {
       prompt_eval_count: 12,
       prompt_eval_cached_count: 3,
       message: {
-        tool_calls: [{ function: { name: 'read_file', arguments: { path: 'a.txt' } } }],
+        tool_calls: [{ id: 't1', function: { name: 'read_file', arguments: { path: 'a.txt' } } }],
       },
     });
   });
@@ -569,5 +591,373 @@ describe('协议消息转换', () => {
     expect(inferProviderCapabilities('gpt-4o')).toEqual(['completion', 'tools', 'vision', 'thinking']);
     expect(inferProviderCapabilities('o3-mini')).toEqual(['completion', 'tools', 'vision', 'thinking']);
     expect(inferProviderCapabilities('unknown-model')).toEqual(['completion', 'tools', 'vision', 'thinking']);
+  });
+});
+
+describe('OpenAI response_format 与回退', () => {
+  const schema = {
+    type: 'object',
+    properties: { answer: { type: 'string' } },
+    required: ['answer'],
+  };
+
+  it('json_schema / json_object / json 字符串映射为 response_format', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ choices: [{ message: { content: '{"answer":"ok"}' } }] }));
+    await openai.chat({ model: 'm', messages: [], format: schema });
+    let body = JSON.parse(String((fetchMock.mock.calls[0] as [string, RequestInit])[1].body)) as Record<
+      string,
+      unknown
+    >;
+    expect(body.response_format).toEqual({
+      type: 'json_schema',
+      json_schema: { name: 'metona_schema', schema, strict: false },
+    });
+
+    fetchMock.mockResolvedValueOnce(jsonResponse({ choices: [{ message: { content: '{}' } }] }));
+    await openai.chat({ model: 'm', messages: [], format: { type: 'json_object' } });
+    body = JSON.parse(String((fetchMock.mock.calls[1] as [string, RequestInit])[1].body)) as Record<string, unknown>;
+    expect(body.response_format).toEqual({ type: 'json_object' });
+
+    fetchMock.mockResolvedValueOnce(jsonResponse({ choices: [{ message: { content: '{}' } }] }));
+    await openai.chat({ model: 'm', messages: [], format: 'json' });
+    body = JSON.parse(String((fetchMock.mock.calls[2] as [string, RequestInit])[1].body)) as Record<string, unknown>;
+    expect(body.response_format).toEqual({ type: 'json_object' });
+  });
+
+  it('仅服务端明确拒绝 response_format 时按三级回退', async () => {
+    fetchMock
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: { message: 'response_format json_schema is not supported' } }), {
+          status: 400,
+          headers: { 'content-type': 'application/json' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: { message: 'response_format is not supported' } }), {
+          status: 422,
+          headers: { 'content-type': 'application/json' },
+        }),
+      )
+      .mockResolvedValueOnce(jsonResponse({ choices: [{ message: { content: '{"answer":"ok"}' } }] }));
+
+    const result = await openai.chat({ model: 'm', messages: [], format: schema });
+    expect(result.message?.content).toBe('{"answer":"ok"}');
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+
+    const bodies = fetchMock.mock.calls.map(
+      (call) => JSON.parse(String((call as [string, RequestInit])[1].body)) as Record<string, unknown>,
+    );
+    expect((bodies[0].response_format as Record<string, unknown>).type).toBe('json_schema');
+    expect((bodies[1].response_format as Record<string, unknown>).type).toBe('json_object');
+    expect(bodies[2]).not.toHaveProperty('response_format');
+  });
+
+  it('其他 400 不触发 response_format 回退', async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ error: { message: 'model not found' } }), {
+        status: 400,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+    await expect(openai.chat({ model: 'm', messages: [], format: schema })).rejects.toThrow('model not found');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('流式已发送内容后仍按服务端错误结束，不重复请求', async () => {
+    fetchMock.mockResolvedValueOnce(
+      sseResponse([
+        'data: {"choices":[{"delta":{"content":"部分"}}]}\n\n',
+        'data: {"error":{"message":"stream failed"}}\n\n',
+      ]),
+    );
+    const chunks: Array<Record<string, unknown>> = [];
+    await expect(
+      openai.chatStream({ model: 'm', messages: [], format: schema }, (chunk) =>
+        chunks.push(chunk as unknown as Record<string, unknown>),
+      ),
+    ).rejects.toThrow('stream failed');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(chunks).toHaveLength(1);
+  });
+
+  it('流式 response_format 在输出前按三级回退，正文只输出一次', async () => {
+    fetchMock
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: { message: 'response_format json_schema is not supported' } }), {
+          status: 400,
+          headers: { 'content-type': 'application/json' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: { message: 'response_format is not supported' } }), {
+          status: 422,
+          headers: { 'content-type': 'application/json' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        sseResponse(['data: {"choices":[{"delta":{"content":"{\\"answer\\":\\"ok\\"}"}}]}\n\n', 'data: [DONE]\n\n']),
+      );
+
+    const chunks: Array<Record<string, unknown>> = [];
+    await openai.chatStream({ model: 'm', messages: [], format: schema }, (chunk) =>
+      chunks.push(chunk as unknown as Record<string, unknown>),
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    const bodies = fetchMock.mock.calls.map(
+      (call) => JSON.parse(String((call as [string, RequestInit])[1].body)) as Record<string, unknown>,
+    );
+    expect((bodies[0].response_format as Record<string, unknown>).type).toBe('json_schema');
+    expect((bodies[1].response_format as Record<string, unknown>).type).toBe('json_object');
+    expect(bodies[2]).not.toHaveProperty('response_format');
+    expect(
+      chunks.filter((chunk) => (chunk.message as Record<string, unknown>)?.content === '{"answer":"ok"}'),
+    ).toHaveLength(1);
+  });
+});
+
+describe('OpenAI reasoning_effort 回退', () => {
+  it('max 原样发送', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ choices: [{ message: { content: 'ok' } }] }));
+    await openai.chat({ model: 'm', think: 'max', messages: [] });
+    const body = JSON.parse(String((fetchMock.mock.calls[0] as [string, RequestInit])[1].body)) as Record<
+      string,
+      unknown
+    >;
+    expect(body.reasoning_effort).toBe('max');
+  });
+
+  it('仅明确拒绝 reasoning_effort 时重试一次且不改成 high', async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ error: { message: 'reasoning_effort max is not supported' } }), {
+        status: 400,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+    fetchMock.mockResolvedValueOnce(jsonResponse({ choices: [{ message: { content: 'ok' } }] }));
+
+    const result = await openai.chat({ model: 'm', think: 'max', messages: [] });
+    expect(result.message?.content).toBe('ok');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const first = JSON.parse(String((fetchMock.mock.calls[0] as [string, RequestInit])[1].body)) as Record<
+      string,
+      unknown
+    >;
+    const second = JSON.parse(String((fetchMock.mock.calls[1] as [string, RequestInit])[1].body)) as Record<
+      string,
+      unknown
+    >;
+    expect(first.reasoning_effort).toBe('max');
+    expect(second).not.toHaveProperty('reasoning_effort');
+    expect(second.reasoning_effort).not.toBe('high');
+  });
+
+  it('其他 400 不丢弃 reasoning_effort，也不重试', async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ error: { message: 'bad request' } }), {
+        status: 400,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+    await expect(openai.chat({ model: 'm', think: 'max', messages: [] })).rejects.toThrow('bad request');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('流式同样仅在明确拒绝时移除 reasoning_effort', async () => {
+    fetchMock
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: { message: 'reasoning_effort is not supported' } }), {
+          status: 422,
+          headers: { 'content-type': 'application/json' },
+        }),
+      )
+      .mockResolvedValueOnce(sseResponse(['data: {"choices":[{"delta":{"content":"ok"}}]}\n\n', 'data: [DONE]\n\n']));
+    const chunks: Array<Record<string, unknown>> = [];
+    await openai.chatStream({ model: 'm', think: 'max', messages: [] }, (chunk) =>
+      chunks.push(chunk as unknown as Record<string, unknown>),
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const first = JSON.parse(String((fetchMock.mock.calls[0] as [string, RequestInit])[1].body)) as Record<
+      string,
+      unknown
+    >;
+    const second = JSON.parse(String((fetchMock.mock.calls[1] as [string, RequestInit])[1].body)) as Record<
+      string,
+      unknown
+    >;
+    expect(first.reasoning_effort).toBe('max');
+    expect(second).not.toHaveProperty('reasoning_effort');
+    expect(chunks.some((chunk) => (chunk.message as Record<string, unknown>)?.content === 'ok')).toBe(true);
+  });
+});
+
+describe('Anthropic 结构化输出', () => {
+  const schema = {
+    type: 'object',
+    properties: { answer: { type: 'string' } },
+    required: ['answer'],
+  };
+
+  it('无业务 tools 时强制内部工具并解析 input 为 JSON content', async () => {
+    hoisted.settings.provider = 'anthropic';
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({
+        model: 'claude',
+        content: [
+          { type: 'text', text: '忽略这段文字' },
+          {
+            type: 'tool_use',
+            id: 'toolu_struct',
+            name: '__metona_structured_output',
+            input: { answer: 'ok' },
+          },
+        ],
+        stop_reason: 'tool_use',
+      }),
+    );
+
+    const result = await anthropic.chat({
+      model: 'claude',
+      messages: [{ role: 'user', content: 'hi' }],
+      format: schema,
+    });
+    expect(result).toMatchObject({ done: true, done_reason: 'stop', message: { content: '{"answer":"ok"}' } });
+    expect(result.message?.tool_calls).toBeUndefined();
+
+    const body = JSON.parse(String((fetchMock.mock.calls[0] as [string, RequestInit])[1].body)) as Record<
+      string,
+      unknown
+    >;
+    expect(body.tools).toEqual([
+      {
+        name: '__metona_structured_output',
+        description: 'Return the structured result. Do not output anything else.',
+        input_schema: schema,
+      },
+    ]);
+    expect(body.tool_choice).toEqual({ type: 'tool', name: '__metona_structured_output' });
+  });
+
+  it('有业务 tools 时退回提示词约束，不覆盖工具选择', async () => {
+    hoisted.settings.provider = 'anthropic';
+    const businessTools = [
+      {
+        type: 'function',
+        function: { name: 'read_file', description: 'read', parameters: { type: 'object', properties: {} } },
+      },
+    ];
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({
+        content: [{ type: 'text', text: '{"answer":"ok"}' }],
+        stop_reason: 'end_turn',
+      }),
+    );
+
+    await anthropic.chat({
+      model: 'claude',
+      messages: [{ role: 'user', content: 'hi' }],
+      tools: businessTools,
+      format: schema,
+    });
+    const body = JSON.parse(String((fetchMock.mock.calls[0] as [string, RequestInit])[1].body)) as Record<
+      string,
+      unknown
+    >;
+    expect(body.tools).toEqual([
+      { name: 'read_file', description: 'read', input_schema: { type: 'object', properties: {} } },
+    ]);
+    expect(body).not.toHaveProperty('tool_choice');
+    expect(String(body.system)).toContain('[结构化输出要求]');
+    expect(String(body.system)).toContain(JSON.stringify(schema));
+  });
+
+  it('流式累积 input_json_delta 并在 message_stop 输出 JSON content', async () => {
+    hoisted.settings.provider = 'anthropic';
+    fetchMock.mockResolvedValueOnce(
+      sseResponse([
+        'event: message_start\ndata: {"type":"message_start","message":{"usage":{"input_tokens":10}}}\n\n',
+        'event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_struct","name":"__metona_structured_output","input":{}}}\n\n',
+        'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\\"answer\\":"}}\n\n',
+        'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"\\"ok\\"}"}}\n\n',
+        'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":4}}\n\n',
+        'event: message_stop\ndata: {"type":"message_stop"}\n\n',
+      ]),
+    );
+
+    const chunks: Array<Record<string, unknown>> = [];
+    await anthropic.chatStream(
+      { model: 'claude', messages: [{ role: 'user', content: 'hi' }], format: schema },
+      (chunk) => chunks.push(chunk as unknown as Record<string, unknown>),
+    );
+
+    expect(chunks.every((chunk) => (chunk.message as Record<string, unknown>)?.tool_calls === undefined)).toBe(true);
+    expect(chunks[chunks.length - 1]).toMatchObject({
+      done: true,
+      done_reason: 'stop',
+      eval_count: 4,
+      prompt_eval_count: 10,
+      message: { content: '{"answer":"ok"}' },
+    });
+  });
+
+  it('流式结构化 JSON 解析失败时回退文本内容', async () => {
+    hoisted.settings.provider = 'anthropic';
+    fetchMock.mockResolvedValueOnce(
+      sseResponse([
+        'event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_bad","name":"__metona_structured_output","input":{}}}\n\n',
+        'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{bad"}}\n\n',
+        'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"回退文本"}}\n\n',
+        'event: message_stop\ndata: {"type":"message_stop"}\n\n',
+      ]),
+    );
+
+    const chunks: Array<Record<string, unknown>> = [];
+    await anthropic.chatStream(
+      { model: 'claude', messages: [{ role: 'user', content: 'hi' }], format: schema },
+      (chunk) => chunks.push(chunk as unknown as Record<string, unknown>),
+    );
+    expect(chunks[chunks.length - 1]).toMatchObject({
+      done: true,
+      done_reason: 'stop',
+      message: { content: '回退文本' },
+    });
+  });
+});
+
+describe('Anthropic 认证头三种模式', () => {
+  it.each(['x-api-key', 'bearer', 'both'] as const)('%s 模式按设置发送', async (mode) => {
+    hoisted.settings.provider = 'anthropic';
+    hoisted.settings.anthropicAuthMode = mode;
+    fetchMock.mockResolvedValueOnce(jsonResponse({ data: [] }));
+    await anthropic.listModels();
+    const headers = (fetchMock.mock.calls[0] as [string, RequestInit])[1].headers as Record<string, string>;
+    expect(headers['anthropic-version']).toBe('2023-06-01');
+    if (mode === 'x-api-key') {
+      expect(headers['x-api-key']).toBe('sk-test');
+      expect(headers.Authorization).toBeUndefined();
+    } else if (mode === 'bearer') {
+      expect(headers['x-api-key']).toBeUndefined();
+      expect(headers.Authorization).toBe('Bearer sk-test');
+    } else {
+      expect(headers['x-api-key']).toBe('sk-test');
+      expect(headers.Authorization).toBe('Bearer sk-test');
+    }
+  });
+});
+
+describe('Anthropic 上下文展示', () => {
+  it('不把用户设置伪造成模型上下文长度', async () => {
+    hoisted.settings.provider = 'anthropic';
+    const info = await anthropic.showModel('claude');
+    expect(info.model_info).toEqual({});
+    expect(info.model_info?.['provider.context_length']).toBeUndefined();
+  });
+
+  it('服务端返回真实 context_length 时展示该值', async () => {
+    hoisted.settings.provider = 'anthropic';
+    fetchMock.mockResolvedValueOnce(jsonResponse({ data: [{ id: 'claude-ctx', context_length: 200000 }] }));
+    await anthropic.listModels();
+    expect((await anthropic.showModel('claude-ctx')).model_info).toEqual({
+      'provider.context_length': 200000,
+    });
   });
 });

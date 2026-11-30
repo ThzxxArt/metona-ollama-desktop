@@ -37,6 +37,7 @@ import {
   clearMemoryEmbeddings,
 } from '../db/sqlite.js';
 import type { ExportData, MessageRow, SessionRow, TraceRow } from '../db/sqlite.js';
+import { invalidateOllamaSettingsCache } from '../ollama/config.js';
 
 const idSchema = z.string().min(1).max(512);
 const keySchema = z.string().min(1).max(256);
@@ -248,7 +249,9 @@ export function registerDbIPC(): void {
 
   handleTrusted('db:saveSetting', (_, rawKey: unknown, value: unknown) => {
     try {
-      saveSetting(parseArgs(keySchema, rawKey), value);
+      const key = parseArgs(keySchema, rawKey);
+      saveSetting(key, value);
+      if (key === 'ollama.connection') invalidateOllamaSettingsCache();
       return { success: true };
     } catch (err) {
       return { success: false, error: (err as Error).message };
@@ -256,7 +259,9 @@ export function registerDbIPC(): void {
   });
   handleTrusted('db:saveSettingsBatch', (_, rawEntries: unknown) => {
     try {
-      saveSettingsBatch(parseArgs(z.array(settingEntrySchema).max(10_000), rawEntries));
+      const entries = parseArgs(z.array(settingEntrySchema).max(10_000), rawEntries);
+      saveSettingsBatch(entries);
+      if (entries.some((entry) => entry.key === 'ollama.connection')) invalidateOllamaSettingsCache();
       return { success: true };
     } catch (err) {
       return { success: false, error: (err as Error).message };

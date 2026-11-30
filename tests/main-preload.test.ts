@@ -286,6 +286,7 @@ describe('preload: 顶层与领域 invoke 通道', () => {
     await expectChannel(() => api.memoryAccess.read(), 'memory:read');
     await expectChannel(() => api.memoryAccess.write('content', 'reason'), 'memory:write', 'content', 'reason');
     await expectChannel(() => api.memoryAccess.init(), 'memory:init');
+    await expectChannel(() => api.memoryAccess.backup(), 'memory:backup');
   });
 });
 

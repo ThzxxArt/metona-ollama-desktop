@@ -113,10 +113,10 @@ describe('checkCommandSafety', () => {
     expect(checkCommandSafety('shutdown -h now').riskLevel).toBe('forbidden');
   });
 
-  it('判定高风险命令为 medium/high 但非 forbidden', () => {
+  it('判定高风险命令为 high 且需要确认', () => {
     const r = checkCommandSafety('git push --force');
-    expect(r.riskLevel).toBe('medium');
-    expect(r.safe).toBe(true); // medium 允许但需确认
+    expect(r.riskLevel).toBe('high');
+    expect(r.safe).toBe(false);
   });
 
   it('普通命令安全', () => {

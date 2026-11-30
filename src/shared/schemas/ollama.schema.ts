@@ -28,6 +28,7 @@ export const connectionPatchSchema = z
     maxOutputTokens: z.number().int().min(MIN_MAX_OUTPUT_TOKENS).max(MAX_MAX_OUTPUT_TOKENS).optional(),
     remoteAutoUnload: z.boolean().optional(),
     requestTimeoutMs: z.number().int().min(1_000).max(86_400_000).optional(),
+    anthropicAuthMode: z.enum(['x-api-key', 'bearer', 'both']).optional(),
   })
   .strict();
 

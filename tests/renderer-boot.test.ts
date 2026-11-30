@@ -7,6 +7,14 @@ const noop = () => {};
 const asyncNoop = async () => ({ success: true });
 const unsub = () => noop;
 
+const bootCallbacks: {
+  menu: ((action: string) => void) | null;
+  tray: ((action: string) => void) | null;
+  quit: (() => void) | null;
+  mainLog: ((data: { level: string; message: string; detail?: string }) => void) | null;
+  media: Array<() => void>;
+} = { menu: null, tray: null, quit: null, mainLog: null, media: [] };
+
 function makeBridge() {
   return {
     isDesktop: true,
@@ -79,11 +87,23 @@ function makeBridge() {
     notify: asyncNoop,
     window: { minimize: asyncNoop, maximize: asyncNoop, close: asyncNoop },
     openExternal: asyncNoop,
-    onMenuAction: unsub,
-    onTrayAction: unsub,
-    onAppQuit: unsub,
+    onMenuAction: (cb: (action: string) => void) => {
+      bootCallbacks.menu = cb;
+      return unsub;
+    },
+    onTrayAction: (cb: (action: string) => void) => {
+      bootCallbacks.tray = cb;
+      return unsub;
+    },
+    onAppQuit: (cb: () => void) => {
+      bootCallbacks.quit = cb;
+      return unsub;
+    },
     removeAllListeners: noop,
-    onMainLog: unsub,
+    onMainLog: (cb: (data: { level: string; message: string; detail?: string }) => void) => {
+      bootCallbacks.mainLog = cb;
+      return unsub;
+    },
     db: {
       saveSession: async () => ({ success: true, id: 's' }),
       getSession: async () => null,
@@ -157,7 +177,9 @@ beforeAll(() => {
   (window as unknown as { metonaDesktop: unknown }).metonaDesktop = makeBridge();
   window.matchMedia = vi.fn().mockReturnValue({
     matches: false,
-    addEventListener: noop,
+    addEventListener: (_event: string, cb: () => void) => {
+      bootCallbacks.media.push(cb);
+    },
     removeEventListener: noop,
   }) as unknown as typeof window.matchMedia;
   (window as unknown as { ResizeObserver: unknown }).ResizeObserver = class {
@@ -187,4 +209,57 @@ describe('渲染进程启动 smoke', () => {
     expect(errors).toEqual([]);
     expect(document.querySelector('.app-title')?.textContent).toBe('Metona Ollama');
   }, 15_000);
+
+  it('菜单/托盘/主进程日志/退出回调可执行', async () => {
+    const dispatch = vi.spyOn(HTMLElement.prototype, 'dispatchEvent');
+    bootCallbacks.menu?.('new-chat');
+    bootCallbacks.menu?.('import');
+    bootCallbacks.menu?.('export');
+    bootCallbacks.menu?.('help');
+    bootCallbacks.tray?.('new-chat');
+    expect(dispatch).toHaveBeenCalled();
+    dispatch.mockRestore();
+
+    expect(typeof bootCallbacks.mainLog).toBe('function');
+    expect(() => bootCallbacks.mainLog?.({ level: 'info', message: 'from main' })).not.toThrow();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(document.querySelector('#logPanelBody')?.textContent).toContain('from main');
+    expect(() => bootCallbacks.quit?.()).not.toThrow();
+  });
+
+  it('帮助模态框关闭按钮、遮罩与系统主题监听', async () => {
+    document.querySelector<HTMLElement>('#btnHelp')?.click();
+    expect(document.querySelector<HTMLElement>('#helpModal')?.style.display).toBe('');
+    document.querySelector<HTMLElement>('#btnCloseHelp')?.click();
+    expect(document.querySelector<HTMLElement>('#helpModal')?.style.display).toBe('none');
+
+    document.querySelector<HTMLElement>('#btnHelp')?.click();
+    document.querySelector<HTMLElement>('#helpModal')?.click();
+    expect(document.querySelector<HTMLElement>('#helpModal')?.style.display).toBe('none');
+
+    localStorage.setItem('metona-theme', 'auto');
+    window.matchMedia = vi.fn().mockReturnValue({
+      matches: true,
+      addEventListener: noop,
+      removeEventListener: noop,
+    }) as unknown as typeof window.matchMedia;
+    for (const listener of bootCallbacks.media) listener();
+    expect(['light', 'dark']).toContain(document.documentElement.getAttribute('data-theme'));
+  });
+
+  it('模型切换更新窗口标题，新建会话重置界面', async () => {
+    window.dispatchEvent(new CustomEvent('metona:model-changed', { detail: { model: 'qwen3:8b' } }));
+    expect(document.title).toContain('qwen3:8b');
+    window.dispatchEvent(new CustomEvent('metona:model-changed', { detail: {} }));
+    expect(document.title).toBe('Metona Ollama');
+
+    const { state, KEYS } = await import('../src/renderer/state/state.js');
+    const before = state.get<{ id: string }>(KEYS.CURRENT_SESSION)?.id;
+    document.querySelector<HTMLElement>('#btnNewChat')?.click();
+    await new Promise((r) => setTimeout(r, 30));
+    const after = state.get<{ id: string }>(KEYS.CURRENT_SESSION)?.id;
+    expect(after).toBeTruthy();
+    expect(after).not.toBe(before);
+    expect(state.get(KEYS.IS_STREAMING)).toBe(false);
+  });
 });

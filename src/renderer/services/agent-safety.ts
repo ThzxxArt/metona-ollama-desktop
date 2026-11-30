@@ -15,6 +15,8 @@
 import type { OllamaMessage } from '../types.js';
 import { logInfo } from './log-service.js';
 import { stableStringify } from '../utils/utils.js';
+import { evaluateCommand } from '../../shared/security/command-policy.js';
+import { isPathInside, normalizePath, resolveAgainstWorkspace } from '../../shared/security/path-policy.js';
 
 // ═══════════════════════════════════════════════════════════════
 // R51: 工具结果离线存储
@@ -182,61 +184,24 @@ export function validatePathSandbox(
   path: string,
   workspaceDir: string,
 ): { valid: boolean; reason?: string; normalizedPath?: string } {
-  if (!path) return { valid: false, reason: '路径为空' };
-  if (!workspaceDir) return { valid: true, normalizedPath: path }; // 无工作空间时放行
-  
+  if (typeof path !== 'string' || !path) return { valid: false, reason: '路径为空' };
+  if (!workspaceDir) return { valid: true, normalizedPath: normalizePath(path) }; // 无工作空间时放行
+
   try {
-    // 标准化路径（处理 .. 和 . ）
-    const normalized = normalizePath(path);
     const normalizedWs = normalizePath(workspaceDir);
-    
-    // 绝对路径检查
-    if (isAbsolute(normalized)) {
-      if (!normalized.toLowerCase().startsWith(normalizedWs.toLowerCase())) {
-        return {
-          valid: false,
-          reason: `路径 "${path}" 不在工作空间 "${workspaceDir}" 范围内`,
-        };
-      }
+    const normalized = resolveAgainstWorkspace(normalizedWs, path);
+
+    if (!isPathInside(normalizedWs, normalized)) {
+      return {
+        valid: false,
+        reason: `路径 "${path}" 不在工作空间 "${workspaceDir}" 范围内`,
+      };
     }
-    
-    // 检查路径遍历攻击
-    // P0 修复：用前缀锚定 replace，避免工作空间路径是另一路径子串时误判
-    const wsLower = normalizedWs.toLowerCase();
-    const normLower = normalized.toLowerCase();
-    const relativePath = normLower.startsWith(wsLower)
-      ? normLower.slice(wsLower.length).replace(/^[\\/]/, '')
-      : normLower;
-    if (relativePath.includes('..')) {
-      // 允许在工作空间内部的相对路径引用
-      const segments = relativePath.split(/[\\/]/);
-      let depth = 0;
-      for (const seg of segments) {
-        if (seg === '..') depth--;
-        else if (seg && seg !== '.') depth++;
-        if (depth < 0) {
-          return {
-            valid: false,
-            reason: `路径遍历检测: "${path}" 试图超出工作空间边界`,
-          };
-        }
-      }
-    }
-    
+
     return { valid: true, normalizedPath: normalized };
   } catch {
     return { valid: false, reason: `路径解析失败: ${path}` };
   }
-}
-
-/** R76: 路径标准化辅助函数 */
-function normalizePath(p: string): string {
-  return p.replace(/\\/g, '/').replace(/\/+/g, '/').replace(/\/$/, '');
-}
-
-/** R76: 判断是否为绝对路径 */
-function isAbsolute(p: string): boolean {
-  return /^[A-Za-z]:[\\/]/.test(p) || p.startsWith('/');
 }
 
 // R87 已删除：工具熔断器
@@ -393,56 +358,17 @@ export function formatDiagnosticsReport(diag: AgentDiagnostics): string {
 }
 
 // ═══════════════════════════════════════════════════════════════
-// R113: 命令白名单增强 — 对 run_command 进行更精细的安全控制
+// R113: 命令白名单增强 — 统一委托 shared/security/command-policy
 // ═══════════════════════════════════════════════════════════════
 
-/** R113: 高风险命令模式 — 需要用户确认 */
-const HIGH_RISK_COMMAND_PATTERNS = [
-  { pattern: /\brm\s+-rf?\b/i, risk: 'high', reason: '递归删除文件' },
-  { pattern: /\bformat\b/i, risk: 'high', reason: '格式化磁盘' },
-  { pattern: /\bmkfs\b/i, risk: 'high', reason: '创建文件系统' },
-  { pattern: /\bdd\s+if=/i, risk: 'high', reason: '磁盘镜像写入' },
-  { pattern: /\bchmod\s+777\b/i, risk: 'medium', reason: '设置全权限' },
-  { pattern: /\bchown\b/i, risk: 'medium', reason: '修改文件所有者' },
-  { pattern: /\bkill\s+-9\b/i, risk: 'medium', reason: '强制终止进程' },
-  { pattern: /\biptables\b/i, risk: 'high', reason: '修改防火墙规则' },
-  { pattern: /\breg(?:edit|svc)?\s+/i, risk: 'high', reason: '修改注册表' },
-  { pattern: /\bnetsh\b/i, risk: 'medium', reason: '修改网络配置' },
-  { pattern: /\bgit\s+push\s+--force\b/i, risk: 'medium', reason: '强制推送（覆盖远程）' },
-  { pattern: /\bnpm\s+publish\b/i, risk: 'medium', reason: '发布 npm 包' },
-];
-
-/** R113: 禁止的命令模式 — 不可执行 */
-const FORBIDDEN_COMMAND_PATTERNS = [
-  { pattern: /:\(\)\s*\{\s*:\|:&\s*\}\s*;:/i, reason: 'fork 炸弹' },
-  { pattern: /\brm\s+-rf\s+\/\s*$/i, reason: '删除根目录' },
-  { pattern: /\bmkfs\.\w+\s+\/dev\//i, reason: '格式化系统设备' },
-  { pattern: /\bshutdown\b|\breboot\b|\bhalt\b/i, reason: '系统关机/重启' },
-  { pattern: />\s*\/dev\/(?:sd|hd|vd|nvme)/i, reason: '直接写入磁盘设备' },
-  { pattern: /\bdd\s+[^\n]*of=\s*\/dev\//i, reason: '直接写入磁盘设备' },
-];
-
-/** R113: 检查命令安全性，返回风险评估结果 */
+/** R113: 检查命令安全性，返回统一策略的风险评估结果 */
 export function checkCommandSafety(command: string): { safe: boolean; riskLevel: 'none' | 'medium' | 'high' | 'forbidden'; reason?: string } {
-  // 检查禁止的命令
-  for (const { pattern, reason } of FORBIDDEN_COMMAND_PATTERNS) {
-    if (pattern.test(command)) {
-      return { safe: false, riskLevel: 'forbidden', reason: `禁止执行: ${reason}` };
-    }
-  }
-
-  // 检查高风险命令
-  for (const { pattern, risk, reason } of HIGH_RISK_COMMAND_PATTERNS) {
-    if (pattern.test(command)) {
-      return {
-        safe: risk !== 'high', // high risk 需要 confirmation（但不是完全禁止）
-        riskLevel: risk as 'medium' | 'high',
-        reason: `${reason}（风险等级: ${risk}）`,
-      };
-    }
-  }
-
-  return { safe: true, riskLevel: 'none' };
+  const result = evaluateCommand(command);
+  return {
+    safe: result.risk !== 'high' && result.risk !== 'forbidden',
+    riskLevel: result.risk,
+    reason: result.reason,
+  };
 }
 
 // ═══════════════════════════════════════════════════════════════

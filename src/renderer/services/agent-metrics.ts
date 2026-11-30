@@ -41,10 +41,11 @@ interface SessionMetrics {
 }
 
 let currentMetrics: SessionMetrics | null = null;
+let currentMetricsRunId: string | null = null;
 const sessionMetricsHistory: SessionMetrics[] = [];
 
-/** 开始采集会话度量 */
-export function startSessionMetrics(sessionId: string, model: string): void {
+/** 开始采集会话度量（按 runId 隔离，旧 run 不能结束新 run 的 metrics） */
+export function startSessionMetrics(sessionId: string, model: string, runId?: string): void {
   currentMetrics = {
     sessionId,
     model,
@@ -56,6 +57,7 @@ export function startSessionMetrics(sessionId: string, model: string): void {
     totalOutputTokens: 0,
     errorPatterns: [],
   };
+  currentMetricsRunId = runId ?? null;
   logDebug(`Agent Metrics: 开始采集会话 ${sessionId}`);
 }
 
@@ -68,7 +70,8 @@ export function recordIteration(ctx: LoopContext): void {
 }
 
 /** 记录工具调用 */
-export function recordToolCall(name: string, status: string, durationMs?: number): void {
+export function recordToolCall(name: string, status: string, durationMs?: number, runId?: string): void {
+  if (runId && currentMetricsRunId && runId !== currentMetricsRunId) return;
   if (!currentMetrics) return;
   currentMetrics.toolCalls.push({ name, status, duration: durationMs });
   if (status === 'error') {
@@ -80,8 +83,9 @@ export function recordToolCall(name: string, status: string, durationMs?: number
   }
 }
 
-/** 结束会话度量 */
-export function endSessionMetrics(): SessionMetrics | null {
+/** 结束会话度量；传 runId 时只允许结束该 run 的 metrics */
+export function endSessionMetrics(runId?: string): SessionMetrics | null {
+  if (runId && currentMetricsRunId && runId !== currentMetricsRunId) return null;
   if (!currentMetrics) return null;
   currentMetrics.endTime = Date.now();
   sessionMetricsHistory.push({ ...currentMetrics });
@@ -93,6 +97,7 @@ export function endSessionMetrics(): SessionMetrics | null {
     `${formatPercent(getToolSuccessRate(metrics))} 成功率`
   );
   currentMetrics = null;
+  currentMetricsRunId = null;
   // R84: 持久化度量历史到 localStorage
   persistMetricsHistory();
   return metrics;
@@ -115,6 +120,7 @@ function persistMetricsHistory(): void {
       duration: m.endTime - m.startTime,
       iterations: m.totalIterations,
       toolCallCount: m.toolCalls.length,
+      toolCalls: m.toolCalls.slice(0, 200),
       toolSuccessRate: getToolSuccessRate(m),
       errorPatterns: m.errorPatterns,
       inputTokens: m.totalInputTokens,
@@ -140,6 +146,7 @@ export function loadMetricsHistory(): void {
       inputTokens?: number;
       outputTokens?: number;
       errorPatterns?: string[];
+      toolCalls?: Array<{ name: string; status: string; duration?: number }>;
       timestamp?: number;
     }
     const parsed = JSON.parse(raw) as StoredMetric[];
@@ -150,7 +157,7 @@ export function loadMetricsHistory(): void {
         startTime: item.timestamp ? item.timestamp - (item.duration || 0) : 0,
         endTime: item.timestamp || 0,
         totalIterations: item.iterations || 0,
-        toolCalls: [],
+        toolCalls: Array.isArray(item.toolCalls) ? item.toolCalls.slice(0, 200) : [],
         totalInputTokens: item.inputTokens || 0,
         totalOutputTokens: item.outputTokens || 0,
         errorPatterns: item.errorPatterns || [],

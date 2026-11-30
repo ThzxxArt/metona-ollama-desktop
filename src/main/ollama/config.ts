@@ -11,6 +11,7 @@ import {
   MIN_MAX_OUTPUT_TOKENS,
   OPENAI_DEFAULT_URL,
   REMOTE_CLOUD_URL,
+  type AnthropicAuthMode,
   type LlmProvider,
   type OllamaConnectionSettings,
   type OllamaConnectionView,
@@ -67,6 +68,10 @@ function normalizeSettings(raw: Partial<OllamaConnectionSettings> | null | undef
   const remoteUrl = safeNormalize(source.remoteUrl, REMOTE_CLOUD_URL);
   const openaiUrl = safeNormalizeProvider(source.openaiUrl, OPENAI_DEFAULT_URL);
   const anthropicUrl = safeNormalizeProvider(source.anthropicUrl, ANTHROPIC_DEFAULT_URL);
+  const anthropicAuthMode: AnthropicAuthMode =
+    source.anthropicAuthMode === 'bearer' || source.anthropicAuthMode === 'both'
+      ? source.anthropicAuthMode
+      : 'x-api-key';
   // 根因修复：remoteKind 缺失时不能默认 cloud。
   // - 地址是 ollama.com：强制 cloud
   // - 地址是自建：默认 self-hosted（否则自建远程会被误判为云，自动/手动卸载全部失效）
@@ -83,6 +88,7 @@ function normalizeSettings(raw: Partial<OllamaConnectionSettings> | null | undef
     remoteUrl,
     openaiUrl,
     anthropicUrl,
+    anthropicAuthMode,
     remoteKind,
     contextLength: clampContextLengthLocal(source.contextLength, DEFAULT_OLLAMA_CONNECTION.contextLength),
     maxOutputTokens: clampMaxOutputTokens(source.maxOutputTokens, DEFAULT_OLLAMA_CONNECTION.maxOutputTokens),

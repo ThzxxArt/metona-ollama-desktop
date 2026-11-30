@@ -7,6 +7,7 @@ import { loadAllEntries, addEntry, removeEntryById, DuplicateEntryError, type Me
 import { showToast } from './toast.js';
 import { showPrompt, showConfirm } from './prompt-modal.js';
 import { escapeHtml, formatTime } from '../utils/utils.js';
+import { openModal, closeModal } from './modal.js';
 
 let modalEl: HTMLElement;
 
@@ -37,7 +38,7 @@ export function initMemoryModal(): void {
     </div>
   `;
 
-  document.querySelector('#app')!.appendChild(overlay);
+  document.body.appendChild(overlay);
   modalEl = overlay;
 
   overlay.addEventListener('click', (e) => {
@@ -69,12 +70,12 @@ export function initMemoryModal(): void {
 // ── 打开/关闭 ──
 
 export async function openMemoryModal(): Promise<void> {
-  modalEl.style.display = '';
+  openModal(modalEl);
   await renderList();
 }
 
 export function closeMemoryModal(): void {
-  modalEl.style.display = 'none';
+  closeModal(modalEl);
 }
 
 // ── 列表渲染 ──

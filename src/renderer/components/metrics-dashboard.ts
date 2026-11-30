@@ -7,6 +7,7 @@ import { getMetricsHistory, aggregateMetrics, generateImprovementSuggestions, ex
 import { logInfo, logError, logSuccess } from '../services/log-service.js';
 import { escapeHtml } from '../utils/utils.js';
 import { showToast } from './toast.js';
+import { openModal, closeModal } from './modal.js';
 
 let metricsModalEl: HTMLElement | null = null;
 
@@ -67,12 +68,12 @@ async function exportMetrics(format: 'json' | 'prometheus'): Promise<void> {
 
 function openMetricsDashboard(): void {
   if (!metricsModalEl) return;
-  metricsModalEl.style.display = '';
+  openModal(metricsModalEl);
   renderMetricsDashboard();
 }
 
 function closeMetricsDashboard(): void {
-  if (metricsModalEl) metricsModalEl.style.display = 'none';
+  if (metricsModalEl) closeModal(metricsModalEl);
 }
 
 function renderMetricsDashboard(): void {

@@ -10,6 +10,7 @@ let inputEl: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | null =
 let okBtn: HTMLButtonElement | null = null;
 
 import { escapeHtml } from '../utils/utils.js';
+import { openModal, closeModal } from './modal.js';
 let cancelBtn: HTMLButtonElement | null = null;
 let resolveFn: ((value: string | null) => void) | null = null;
 
@@ -34,7 +35,7 @@ function ensureModal(): void {
     </div>
   `;
 
-  document.querySelector('#app')!.appendChild(overlayEl);
+  document.body.appendChild(overlayEl);
   titleEl = overlayEl.querySelector('#promptTitle')!;
   bodyEl = overlayEl.querySelector('#promptBody')!;
   okBtn = overlayEl.querySelector('#promptOk')! as HTMLButtonElement;
@@ -69,7 +70,7 @@ function ensureModal(): void {
 }
 
 function close(value: string | null): void {
-  if (overlayEl) overlayEl.style.display = 'none';
+  if (overlayEl) closeModal(overlayEl);
   if (resolveFn) {
     const r = resolveFn;
     resolveFn = null;
@@ -111,7 +112,7 @@ export function showPrompt(options: {
     bodyEl!.innerHTML = html;
     inputEl = bodyEl!.querySelector('#promptInput')! as HTMLInputElement;
 
-    overlayEl!.style.display = '';
+    openModal(overlayEl!, null, { onClose: () => close(null), initialFocus: inputEl });
 
     // 聚焦并选中文本
     setTimeout(() => {
@@ -134,7 +135,7 @@ export function showHtmlConfirm(html: string, title = '确认', wide = false): P
     titleEl!.textContent = title;
     bodyEl!.innerHTML = html;
     inputEl = null;
-    overlayEl!.style.display = '';
+    openModal(overlayEl!, null, { onClose: () => close(null) });
     // 宽屏模式：提示弹窗需要更大空间
     const modalEl = overlayEl!.querySelector('.modal') as HTMLElement;
     if (modalEl) {
@@ -155,7 +156,7 @@ export function showConfirm(message: string, title = '确认'): Promise<boolean>
     titleEl!.textContent = title;
     bodyEl!.innerHTML = `<p style="color:var(--text-secondary);font-size:13px;white-space:pre-line;">${escapeHtml(message)}</p>`;
     inputEl = null;
-    overlayEl!.style.display = '';
+    openModal(overlayEl!, null, { onClose: () => close(null) });
     okBtn!.focus();
   });
 }

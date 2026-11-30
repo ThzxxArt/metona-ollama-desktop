@@ -24,7 +24,7 @@ function summarizeAuditResult(toolName: string, result: ToolResult): string {
       case 'download_file':
         return `下载 ${(result as Record<string, unknown>).url} → ${(result as Record<string, unknown>).destination}`;
       case 'compress':
-        return `${result.action} → ${(result as Record<string, unknown>).outputPath || (result as Record<string, unknown>).destination}`;
+        return `${result.action} → ${(result as Record<string, unknown>).archive || (result as Record<string, unknown>).outputPath || (result as Record<string, unknown>).destination}`;
       default:
         return `${toolName} 完成`;
     }
@@ -51,6 +51,19 @@ function formatDefaultToolResult(toolName: string, result: ToolResult): string {
  */
 export function formatToolResultForModel(toolName: string, result: ToolResult): string {
   if (!result.success) {
+    // 命令/ Git 失败必须保留 stdout/stderr/exitCode，否则模型看不到编译或测试错误。
+    if (toolName === 'run_command' || toolName === 'git') {
+      return JSON.stringify({
+        success: false,
+        error: result.error || '工具执行失败',
+        exitCode: result.exitCode,
+        stdout: result.stdout,
+        stderr: result.stderr,
+        command: result.command,
+        cwd: result.cwd,
+        duration: result.duration,
+      });
+    }
     return JSON.stringify({ success: false, error: result.error || '工具执行失败' });
   }
 
@@ -229,6 +242,7 @@ export function formatToolResultForModel(toolName: string, result: ToolResult): 
         operation: (result as Record<string, unknown>).operation,
         source: (result as Record<string, unknown>).source,
         destination: (result as Record<string, unknown>).destination,
+        size: (result as Record<string, unknown>).bytesCopied,
         bytesCopied: (result as Record<string, unknown>).bytesCopied,
       });
     }
@@ -239,18 +253,36 @@ export function formatToolResultForModel(toolName: string, result: ToolResult): 
         message: `已下载：${(result as Record<string, unknown>).url} → ${(result as Record<string, unknown>).destination}`,
         url: (result as Record<string, unknown>).url,
         destination: (result as Record<string, unknown>).destination,
-        bytesDownloaded: (result as Record<string, unknown>).bytesDownloaded,
+        size: (result as Record<string, unknown>).size ?? (result as Record<string, unknown>).bytesDownloaded,
       });
     }
 
     case 'compress': {
       return JSON.stringify({
         success: true,
-        message: `已压缩：${(result as Record<string, unknown>).outputPath}`,
-        outputPath: (result as Record<string, unknown>).outputPath,
+        action: (result as Record<string, unknown>).action,
+        message: `已压缩：${(result as Record<string, unknown>).archive || (result as Record<string, unknown>).outputPath}`,
+        archive: (result as Record<string, unknown>).archive || (result as Record<string, unknown>).outputPath,
+        destination: (result as Record<string, unknown>).destination,
+        size: (result as Record<string, unknown>).size ?? (result as Record<string, unknown>).compressedSize,
         originalSize: (result as Record<string, unknown>).originalSize,
-        compressedSize: (result as Record<string, unknown>).compressedSize,
         filesProcessed: (result as Record<string, unknown>).filesProcessed,
+      });
+    }
+
+    case 'browser': {
+      // 截图 base64 不进入模型上下文（一张图可能消耗 100k 字符）。
+      const text = typeof result.text === 'string' ? result.text : typeof result.content === 'string' ? result.content : '';
+      return JSON.stringify({
+        success: true,
+        action: (result as Record<string, unknown>).action,
+        url: (result as Record<string, unknown>).url,
+        title: (result as Record<string, unknown>).title,
+        width: (result as Record<string, unknown>).width,
+        height: (result as Record<string, unknown>).height,
+        screenshot: (result as Record<string, unknown>).screenshot === true || typeof (result as Record<string, unknown>).png === 'string',
+        text_length: text.length,
+        text: text.slice(0, 500),
       });
     }
 

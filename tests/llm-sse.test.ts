@@ -13,6 +13,16 @@ function responseFrom(text: string): Response {
   return new Response(stream, { status: 200 });
 }
 
+function responseFromChunks(chunks: string[]): Response {
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) controller.enqueue(encoder.encode(chunk));
+      controller.close();
+    },
+  });
+  return new Response(stream, { status: 200 });
+}
+
 afterEach(() => {
   vi.unstubAllGlobals();
 });
@@ -44,5 +54,33 @@ describe('SSE 解析', () => {
     const events: Array<{ event: string; data: string }> = [];
     await readSse(responseFrom('event: ping\n\n'), (event) => events.push(event));
     expect(events).toEqual([]);
+  });
+
+  it('跨网络 chunk 的字段与 data 行正确拼接', async () => {
+    const events: Array<{ event: string; data: string }> = [];
+    await readSse(responseFromChunks(['event: cha', 't\ndata: {"a"', ':1}\n\n', 'data: tail\n\n']), (event) =>
+      events.push(event),
+    );
+    expect(events).toEqual([
+      { event: 'chat', data: '{"a":1}' },
+      { event: 'message', data: 'tail' },
+    ]);
+  });
+
+  it('usage-only 与 finish 事件按原样派发，不丢失 choices 空数组', async () => {
+    const events: Array<{ event: string; data: string }> = [];
+    await readSse(
+      responseFrom(
+        'data: {"choices":[{"finish_reason":"stop"}]}\n\n' +
+          'data: {"choices":[],"usage":{"prompt_tokens":1,"completion_tokens":1}}\n\n' +
+          'data: [DONE]\n\n',
+      ),
+      (event) => events.push(event),
+    );
+    expect(events.map((event) => event.data)).toEqual([
+      '{"choices":[{"finish_reason":"stop"}]}',
+      '{"choices":[],"usage":{"prompt_tokens":1,"completion_tokens":1}}',
+      '[DONE]',
+    ]);
   });
 });

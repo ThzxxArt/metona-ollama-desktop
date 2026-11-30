@@ -2,6 +2,8 @@
  * Lightbox - 图片预览组件
  */
 
+import { openModal, closeModal } from './modal.js';
+
 let lightboxEl: HTMLElement, lightboxImg: HTMLImageElement;
 
 export function initLightbox(): void {
@@ -16,17 +18,17 @@ export function initLightbox(): void {
   document.querySelector('#messagesContainer')?.addEventListener('click', (e) => {
     const target = e.target as HTMLElement;
     if ((target as HTMLImageElement).dataset.lightbox === 'true') {
-      openLightbox((target as HTMLImageElement).src);
+      openLightbox((target as HTMLImageElement).src, target);
     }
   });
 }
 
-export function openLightbox(src: string): void {
+export function openLightbox(src: string, trigger?: HTMLElement | null): void {
   lightboxImg.src = src;
-  lightboxEl.style.display = '';
+  openModal(lightboxEl, trigger ?? null, { initialFocus: document.querySelector('#lightboxClose') });
 }
 
 export function closeLightbox(): void {
-  lightboxEl.style.display = 'none';
+  closeModal(lightboxEl);
   lightboxImg.src = '';
 }

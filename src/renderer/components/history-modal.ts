@@ -7,6 +7,7 @@ import { debounce, escapeHtml, formatTime } from '../utils/utils.js';
 import { exportAsMarkdown, exportAsHtml, exportAsTxt, renderMessages, clearMessages } from './chat-area.js';
 import { clearToolCardsExternal, clearTerminalExternal } from './workspace-panel.js';
 import { showConfirm } from './prompt-modal.js';
+import { openModal, closeModal } from './modal.js';
 import { ChatDB } from '../db/chat-db.js';
 import { logSession, logWarn } from '../services/log-service.js';
 import type { ChatSession } from '../types.js';
@@ -51,8 +52,7 @@ export function initHistoryModal(): void {
     loadHistory();
   });
 
-  historyListEl.addEventListener('click', async (e) => {
-    const target = (e.target as HTMLElement).closest('[data-id]') as HTMLElement;
+  historyListEl.addEventListener('click', async (e) => {    const target = (e.target as HTMLElement).closest('[data-id]') as HTMLElement;
     if (!target) return;
     const sessionId = target.dataset.id!;
     const db = state.get<ChatDB | null>(KEYS.DB);
@@ -80,6 +80,14 @@ export function initHistoryModal(): void {
     } else if (target.classList.contains('history-info') || target.classList.contains('history-item')) {
       loadHistorySession(sessionId);
     }
+  });
+
+  historyListEl.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const info = (e.target as HTMLElement).closest('.history-info') as HTMLElement | null;
+    if (!info) return;
+    e.preventDefault();
+    info.click();
   });
 
   historyPaginationEl.addEventListener('click', (e) => {
@@ -132,7 +140,7 @@ async function loadHistory(): Promise<void> {
     const id = escapeHtml(s.id);
     return `
     <div class="history-item" data-id="${id}">
-      <div class="history-info" data-id="${id}">
+      <div class="history-info" data-id="${id}" role="button" tabindex="0" aria-label="打开会话：${escapeHtml(s.title)}">
         <div class="history-title">${escapeHtml(s.title)}</div>
         <div class="history-meta">
           <span>${formatTime(s.updated_at)}</span>
@@ -207,9 +215,9 @@ export function openHistoryModal(): void {
   (document.querySelector('#historySearchClear') as HTMLElement).style.display = 'none';
   loadHistory();
   logSession('打开历史记录');
-  historyModalEl.style.display = '';
+  openModal(historyModalEl);
 }
 
 export function closeHistoryModal(): void {
-  historyModalEl.style.display = 'none';
+  closeModal(historyModalEl);
 }

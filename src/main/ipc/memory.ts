@@ -74,6 +74,22 @@ export function registerMemoryIPC(): void {
     }
   });
 
+  // 备份恢复专用：把现有 MEMORY.md 复制为 MEMORY.md.bak-<ts>，不修改原文件
+  handleTrusted('memory:backup', async () => {
+    const wsDir = getWorkspaceDir();
+    const memoryPath = path.join(wsDir, 'MEMORY.md');
+    try {
+      if (!fs.existsSync(memoryPath)) return { success: true, existed: false };
+      const bakPath = `${memoryPath}.bak-${Date.now()}`;
+      await fs.promises.copyFile(memoryPath, bakPath);
+      sendLog('info', '🧠 MEMORY.md 已备份', `路径: ${bakPath}`);
+      return { success: true, existed: true, path: bakPath };
+    } catch (err) {
+      sendLog('error', '🧠 MEMORY.md 备份失败', (err as Error).message);
+      return { success: false, existed: false, error: (err as Error).message };
+    }
+  });
+
   handleTrusted('memory:init', async () => {
     const wsDir = getWorkspaceDir();
     const memoryPath = path.join(wsDir, 'MEMORY.md');

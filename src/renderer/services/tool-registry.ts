@@ -277,9 +277,20 @@ const results = await search(query, limit);
           return { success: result.success, action, results: result.results, deleted: result.deleted, failed: result.failed, ...(result.success ? {} : { error: result.message }), message: result.message };
         }
         case 'read_all': {
-          const entries = await loadAllEntries();
-          logToolResult('memory', true, `${entries.length} 条记忆`);
-          return { success: true, action, entries, total: entries.length };
+          const rawLimit = args.limit as number | undefined;
+          const limit = typeof rawLimit === 'number' && Number.isFinite(rawLimit) && rawLimit > 0
+            ? Math.min(500, Math.floor(rawLimit))
+            : 200;
+          const allEntries = await loadAllEntries();
+          const entries = allEntries.slice(0, limit);
+          logToolResult('memory', true, `${entries.length}/${allEntries.length} 条记忆`);
+          return {
+            success: true,
+            action,
+            entries,
+            total: allEntries.length,
+            truncated: allEntries.length > entries.length,
+          };
         }
         default:
           return { success: false, error: `未知操作: ${action}。支持: search / add / replace / remove / remove_batch / read_all` };
@@ -324,8 +335,9 @@ const results = await search(query, limit);
         const messages = await bridge.db.getMessages(sessionId);
         const msgs = messages.slice(0, maxMessages).map((m: MessageRow) => ({
           role: m.role,
-          content: m.content || '',
-          timestamp: m.created_at
+          content: (m.content || '').slice(0, 4000),
+          timestamp: m.created_at,
+          ...((m.content || '').length > 4000 ? { truncated: true } : {}),
         }));
         logToolResult('session', true, `${msgs.length} 条消息`);
         return { success: true, action: 'read', session: { id: session.id, title: session.title, model: session.model }, messages: msgs, total: messages.length };

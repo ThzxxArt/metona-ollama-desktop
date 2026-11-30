@@ -104,6 +104,22 @@ describe('IPC memory', () => {
     await expect(invoke('memory:init')).resolves.toMatchObject({ success: true, action: 'recreated' });
   });
 
+  it('backup 复制现有 MEMORY.md 为 .bak-<ts>，原文件保持不变', async () => {
+    const p = path.join(tmpDir, 'MEMORY.md');
+    const content = '# METONA MEMORY\n\n## fact | id: mem_20260101_001 | importance: 5 | tags: a\n内容\n';
+    fs.writeFileSync(p, content);
+    const result = (await invoke('memory:backup')) as { success: boolean; existed: boolean; path: string };
+    expect(result.success).toBe(true);
+    expect(result.existed).toBe(true);
+    expect(result.path).toMatch(/MEMORY\.md\.bak-\d+$/);
+    expect(fs.readFileSync(result.path, 'utf-8')).toBe(content);
+    expect(fs.readFileSync(p, 'utf-8')).toBe(content);
+  });
+
+  it('backup 文件不存在时不创建副本', async () => {
+    await expect(invoke('memory:backup')).resolves.toEqual({ success: true, existed: false });
+  });
+
   it('init 工作空间目录不存在时自动创建', async () => {
     hoisted.ws = path.join(tmpDir, 'nested', 'ws');
     const result = (await invoke('memory:init')) as { success: boolean; action: string };

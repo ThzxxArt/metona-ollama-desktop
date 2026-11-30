@@ -65,12 +65,17 @@ const hoisted = vi.hoisted(() => ({
     requestTimeoutMs: 900000,
     hasApiKey: false,
     keyStorageAvailable: true,
+    provider: 'ollama',
+    anthropicAuthMode: 'x-api-key',
   })),
+  setConfig: vi.fn(async (patch: Record<string, unknown>) => ({ ...patch })),
   getWorkspaceDir: vi.fn(async () => ({ dir: '/tmp/ws', defaultDir: '/tmp/ws' })),
   setWorkspaceDir: vi.fn(async () => ({ success: true, dir: '/tmp/ws2' })),
   openDirectory: vi.fn(async () => null as string[] | null),
   openFile: vi.fn(async () => null as string[] | null),
   saveFile: vi.fn(async () => '/tmp/out.json' as string | null),
+  setSearxngKey: vi.fn(async () => ({ success: true, hasKey: true })),
+  hasSearxngKey: vi.fn(async () => false),
   writeFile: vi.fn(async () => ({ success: true })),
   setTimeouts: vi.fn(async () => {}),
   unloadModels: vi.fn(async () => ({ success: true, unloaded: 2 })),
@@ -280,9 +285,11 @@ beforeAll(() => {
     isDesktop: true,
     ollama: {
       getConfig: hoisted.getConfig,
-      setConfig: vi.fn(async (p: unknown) => ({ ...(await hoisted.getConfig()), ...(p as object) })),
+      setConfig: hoisted.setConfig,
       setApiKey: vi.fn(async () => ({ success: true })),
       clearApiKey: vi.fn(async () => ({ success: true })),
+      setSearxngKey: hoisted.setSearxngKey,
+      hasSearxngKey: hoisted.hasSearxngKey,
       test: vi.fn(async () => ({ ok: true })),
       unload: vi.fn(async () => ({ success: true })),
     },
@@ -524,6 +531,36 @@ describe('settings-modal 参数保存', () => {
     await vi.advanceTimersByTimeAsync(600);
     expect(hoisted.setTimeouts).toHaveBeenCalledWith({ mcp: 60000 });
     expect(hoisted.saveSetting).toHaveBeenCalledWith('mcpTimeout', -1);
+
+    const command = el<HTMLInputElement>('#inputCommandTimeout');
+    command.value = '12';
+    command.dispatchEvent(new Event('input'));
+    await vi.advanceTimersByTimeAsync(600);
+    expect(state.get('commandTimeout')).toBe(12000);
+    expect(hoisted.saveSetting).toHaveBeenCalledWith('commandTimeout', 12);
+    command.value = '';
+    command.dispatchEvent(new Event('input'));
+    await vi.advanceTimersByTimeAsync(600);
+    expect(state.get('commandTimeout')).toBe(0);
+    expect(hoisted.saveSetting).toHaveBeenCalledWith('commandTimeout', 0);
+  });
+
+  it('Anthropic 认证方式仅在该提供商时显示并保存', async () => {
+    const provider = el<HTMLSelectElement>('#selectLlmProvider');
+    provider.value = 'anthropic';
+    provider.dispatchEvent(new Event('change'));
+    expect(el('#anthropicAuthRow').style.display).toBe('');
+    expect(el<HTMLSelectElement>('#selectAnthropicAuthMode').value).toBe('x-api-key');
+
+    const select = el<HTMLSelectElement>('#selectAnthropicAuthMode');
+    select.value = 'bearer';
+    select.dispatchEvent(new Event('change'));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(hoisted.setConfig).toHaveBeenCalledWith({ anthropicAuthMode: 'bearer' });
+
+    provider.value = 'ollama';
+    provider.dispatchEvent(new Event('change'));
+    expect(el('#anthropicAuthRow').style.display).toBe('none');
   });
 
   it('子代理轮次/超时与看门狗保存', async () => {
@@ -1117,7 +1154,8 @@ describe('searxng-modal', () => {
     const batch = hoisted.saveSettingsBatch.mock.calls.at(-1)![0] as Array<{ key: string; value: unknown }>;
     expect(batch).toContainEqual({ key: 'searxng_url', value: 'https://s.example.com' });
     expect(batch).toContainEqual({ key: 'searxng_max_results', value: 8 });
-    expect(batch).toContainEqual({ key: 'searxng_auth_key', value: 'secret' });
+    expect(batch).not.toContainEqual(expect.objectContaining({ key: 'searxng_auth_key' }));
+    expect(hoisted.setSearxngKey).toHaveBeenCalledWith('secret');
     expect(batch).toContainEqual({ key: 'fetch_mode', value: 'random' });
     expect(searxngConfig.url).toBe('https://s.example.com');
     expect(searxngConfig.auth_type).toBe('basic');

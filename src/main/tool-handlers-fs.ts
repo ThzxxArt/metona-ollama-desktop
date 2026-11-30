@@ -254,7 +254,8 @@ export async function handleListDir(params: { path: string; recursive?: boolean;
 
     async function scanDir(dir: string, depth: number): Promise<void> {
       if (truncated) return;
-      if (params.recursive && params.max_depth && depth > params.max_depth) return;
+      const maxDepth = params.max_depth ?? 3;
+      if (params.recursive && depth > maxDepth) return;
 
       const items = await fs.readdir(dir, { withFileTypes: true });
       for (const item of items) {
@@ -652,7 +653,7 @@ export async function handleReadMultipleFiles(params: { paths: string[]; max_cha
         error: `read_file.paths 仅支持本地文件路径，不支持 URL。以下路径是 URL，请改用 web_fetch 工具逐个抓取：\n${urlPaths.join('\n')}`
       };
     }
-    const maxChars = params.max_chars_per_file || 0; // 0 = 不截断
+    const maxChars = params.max_chars_per_file === undefined ? 10_000 : params.max_chars_per_file;
 
     // 并行读取所有文件（最多50个）
     const filesToRead = params.paths.slice(0, 50).map(async (p) => {
@@ -668,8 +669,9 @@ export async function handleReadMultipleFiles(params: { paths: string[]; max_cha
         }
         let content = await fs.readFile(filePath, 'utf-8');
         const lines = content.split('\n').length;
-        if (maxChars > 0 && content.length > maxChars) content = content.slice(0, maxChars) + '\n... (已截断)';
-        return { path: p, success: true, content, lines };
+        const truncated = maxChars > 0 && content.length > maxChars;
+        if (truncated) content = content.slice(0, maxChars) + '\n... (已截断)';
+        return { path: p, success: true, content, lines, truncated };
       } catch (err) {
         return { path: p, success: false, error: (err as Error).message };
       }
@@ -693,6 +695,7 @@ export async function handleMoveFile(params: { source: string; destination: stri
     if (!destCheck.ok) return { success: false, error: destCheck.reason };
 
     sendLog('info', `📦 file_transfer(move)`, `${src} → ${dest}`);
+    const srcStat = await fs.stat(src);
     try {
       await fs.rename(src, dest);
     } catch (renameErr) {
@@ -715,7 +718,7 @@ export async function handleMoveFile(params: { source: string; destination: stri
       }
     }
     sendLog('success', `📦 file_transfer(move) 完成`, dest);
-    return { success: true, source: src, destination: dest };
+    return { success: true, operation: 'move', source: src, destination: dest, ...(srcStat.isFile() ? { bytesCopied: srcStat.size } : {}) };
   } catch (err) {
     sendLog('error', `📦 file_transfer(move) 失败`, (err as Error).message);
     return { success: false, error: (err as Error).message };
@@ -741,7 +744,14 @@ export async function handleCopyFile(params: { source: string; destination: stri
       await fs.copyFile(src, dest);
     }
     sendLog('success', `📋 file_transfer(copy) 完成`, dest);
-    return { success: true, source: src, destination: dest, isDirectory: stat.isDirectory() };
+    return {
+      success: true,
+      operation: 'copy',
+      source: src,
+      destination: dest,
+      isDirectory: stat.isDirectory(),
+      ...(stat.isFile() ? { bytesCopied: stat.size } : {}),
+    };
   } catch (err) {
     sendLog('error', `📋 file_transfer(copy) 失败`, (err as Error).message);
     return { success: false, error: (err as Error).message };

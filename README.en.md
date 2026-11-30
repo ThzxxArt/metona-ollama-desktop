@@ -40,7 +40,7 @@
 - **18 built-in tools**: duplicate capabilities merged to reduce model noise and schema tokens.
 - **Plan Mode removed**: no `plan_track`, no plan dialog, no `Ctrl+P`, no hidden branch. The 8-state Agent Loop remains.
 - **Manual context length**: default 128K, range 1K–4M; the setting is sent as-is, and the reported model limit is advisory only.
-- **Configurable max output tokens**: default 4096, range 256–131072; mapped to Ollama `num_predict`, OpenAI-compatible `max_tokens` (`max_completion_tokens` for reasoning models), and Anthropic-compatible `max_tokens`.
+- **Configurable max output tokens**: default 4096, range 256–131072; mapped to Ollama `num_predict`, OpenAI-compatible `max_tokens` (falling back to `max_completion_tokens` only when the server explicitly requires it), and Anthropic-compatible `max_tokens`.
 - **Remote model unloading**: self-hosted remote unloads on new session/exit by default; Ollama Cloud is skipped; manual unload is available.
 - **Ollama 0.40 features**: `done_reason` truncation notice, cached-token metrics, cloud badges, Think levels, structured outputs.
 - **Hybrid memory**: keyword/IDF + embedding cosine similarity, cached in `memory_embeddings`, keyword fallback on failure.
@@ -58,6 +58,8 @@
 > **0.18.3** fixes OpenCode `MissingSessionID`, enables image/reasoning for third-party providers, allows context length above the reported model limit, and adds max output tokens plus Think `max`.
 >
 > **0.18.4** removes hardcoded model names, passes Think `max` through to OpenAI-compatible services, and automatically falls back from `max_tokens` to `max_completion_tokens` when required.
+>
+> **0.18.5** is a full root-cause patch for Agent abort/retry/session races, command and path security boundaries, SSRF and archive traversal, third-party structured output and streaming usage, backup completeness and future-schema protection, plus responsive layout and accessibility. No database migration; upgrades in place from 0.18.4.
 
 ## Screenshots
 
@@ -81,11 +83,11 @@ Get the latest packages from [Releases](https://github.com/ThzxxArt/metona-ollam
 
 | Platform | Artifact | Notes |
 |---|---|---|
-| Windows x64 | `Metona.Ollama.Setup.v0.18.4.exe` | NSIS; unsigned, SmartScreen may warn |
-| Linux x64 | `Metona.Ollama.v0.18.4-x86_64.AppImage` | Portable; `chmod +x` then run |
-| Linux x64 | `metona-ollama_0.18.4_amd64.deb` | Debian / Ubuntu |
-| macOS x64 | `Metona.Ollama.v0.18.4-mac-x64.zip` | Unsigned, not notarized |
-| macOS arm64 | `Metona.Ollama.v0.18.4-mac-arm64.zip` | Apple Silicon |
+| Windows x64 | `Metona.Ollama.Setup.v0.18.5.exe` | NSIS; unsigned, SmartScreen may warn |
+| Linux x64 | `Metona.Ollama.v0.18.5-x86_64.AppImage` | Portable; `chmod +x` then run |
+| Linux x64 | `metona-ollama_0.18.5_amd64.deb` | Debian / Ubuntu |
+| macOS x64 | `Metona.Ollama.v0.18.5-mac-x64.zip` | Unsigned, not notarized |
+| macOS arm64 | `Metona.Ollama.v0.18.5-mac-arm64.zip` | Apple Silicon |
 
 Each release includes `SHA256SUMS.txt`. On macOS, if Gatekeeper blocks the app:
 
@@ -249,8 +251,8 @@ Stack: Electron 45 · TypeScript 6.0 · Vite 8 · Vitest 5 · `node:sqlite` · z
 ## Release
 
 ```bash
-git tag v0.18.4
-git push origin v0.18.4
+git tag v0.18.5
+git push origin v0.18.5
 ```
 
 GitHub Actions builds Windows / Linux / macOS artifacts, writes `SHA256SUMS.txt`, and creates the release.

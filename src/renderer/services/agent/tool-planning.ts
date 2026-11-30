@@ -53,17 +53,10 @@ export function getAdjustedToolTimeout(toolName: string, args: Record<string, un
     else timeout = Math.max(timeout, userHttpTimeout);
   }
 
-  if (toolName === 'run_command' && args.command) {
-    const cmd = String(args.command);
-    if (cmd.includes('npm install') || cmd.includes('pip install') || cmd.includes('apt-get install')) {
-      timeout = 300_000;
-    } else if (cmd.includes('build') || cmd.includes('compile') || cmd.includes('make')) {
-      timeout = 180_000;
-    } else if (cmd.includes('test')) {
-      timeout = 120_000;
-    } else {
-      timeout = 120_000;
-    }
+  if (toolName === 'run_command') {
+    // 0 = 不设工具级超时（默认）；由 Agent 看门狗与用户停止兜底。
+    const commandTimeout = state.get<number>('commandTimeout', 0);
+    timeout = commandTimeout > 0 ? commandTimeout : 0;
   }
 
   if (toolName === 'web_fetch' && args.url) {
@@ -95,7 +88,6 @@ export async function executeToolWithTimeout(
   abortSignal?: AbortSignal,
 ): Promise<ToolResult> {
   const timeoutMs = getAdjustedToolTimeout(toolName, args);
-  if (timeoutMs <= 0) return executeTool(toolName, args);
 
   if (abortSignal?.aborted) {
     killToolSubprocess(toolName);
@@ -123,20 +115,17 @@ export async function executeToolWithTimeout(
       resolve(result);
     };
 
-    timer = setTimeout(() => {
-      killToolSubprocess(toolName);
-      settle({
-        success: false,
-        error: `工具 ${toolName} 执行超时 (${timeoutMs / 1000}s)，请尝试拆分任务或优化参数`,
-      });
-    }, timeoutMs);
+    if (timeoutMs > 0) {
+      timer = setTimeout(() => {
+        killToolSubprocess(toolName);
+        settle({
+          success: false,
+          error: `工具 ${toolName} 执行超时 (${timeoutMs / 1000}s)，请尝试拆分任务或优化参数`,
+        });
+      }, timeoutMs);
+    }
 
     if (abortSignal) {
-      if (abortSignal.aborted) {
-        killToolSubprocess(toolName);
-        settle({ success: false, error: '用户中止' });
-        return;
-      }
       onExternalAbort = () => {
         killToolSubprocess(toolName);
         settle({ success: false, error: '用户中止' });
@@ -151,31 +140,29 @@ export async function executeToolWithTimeout(
 }
 
 export function hasPathDependency(call: ToolCall, prevBatch: ToolCall[]): boolean {
-  const callWritePath = extractWritePath(call);
-  const callReadPath = extractReadPath(call);
+  const callWritePaths = extractWritePaths(call);
+  const callReadPaths = extractReadPaths(call);
 
   for (const prev of prevBatch) {
-    const prevWritePath = extractWritePath(prev);
-    const prevAffectedPath = extractAffectedPath(prev);
+    const prevWritePaths = extractWritePaths(prev);
+    const prevAffectedPaths = extractAffectedPaths(prev);
 
-    if (callWritePath && prevWritePath && pathsConflict(callWritePath, prevWritePath)) {
-      logInfo(`R27: 串行化(写-写): ${prev.function.name}(${prevWritePath}) → ${call.function.name}(${callWritePath})`);
+    if (anyPathConflict(callWritePaths, prevWritePaths)) {
+      logInfo(`R27: 串行化(写-写): ${prev.function.name} → ${call.function.name}`);
       return true;
     }
-    if (callWritePath && prevAffectedPath && pathsConflict(callWritePath, prevAffectedPath)) {
-      logInfo(
-        `R27: 串行化(读-写): ${prev.function.name}(${prevAffectedPath}) → ${call.function.name}(${callWritePath})`,
-      );
+    if (anyPathConflict(callWritePaths, prevAffectedPaths)) {
+      logInfo(`R27: 串行化(读-写): ${prev.function.name} → ${call.function.name}`);
       return true;
     }
-    if (callReadPath && prevWritePath && pathsConflict(callReadPath, prevWritePath)) {
-      logInfo(`R27: 串行化(写-读): ${prev.function.name}(${prevWritePath}) → ${call.function.name}(${callReadPath})`);
+    if (anyPathConflict(callReadPaths, prevWritePaths)) {
+      logInfo(`R27: 串行化(写-读): ${prev.function.name} → ${call.function.name}`);
       return true;
     }
-    if (call.function.name === 'run_command' && prevWritePath) {
+    if (call.function.name === 'run_command' && prevWritePaths.length > 0) {
       const cmdCwd = String(call.function.arguments?.cwd || '');
-      if (cmdCwd && pathsConflict(cmdCwd, prevWritePath)) {
-        logInfo(`R27: 串行化(命令依赖): ${prev.function.name}(${prevWritePath}) → run_command(${cmdCwd})`);
+      if (cmdCwd && anyPathConflict([cmdCwd], prevWritePaths)) {
+        logInfo(`R27: 串行化(命令依赖): ${prev.function.name} → run_command(${cmdCwd})`);
         return true;
       }
     }
@@ -183,67 +170,74 @@ export function hasPathDependency(call: ToolCall, prevBatch: ToolCall[]): boolea
   return false;
 }
 
-function extractReadPath(call: ToolCall): string | null {
+function anyPathConflict(a: string[], b: string[]): boolean {
+  for (const left of a) {
+    for (const right of b) {
+      if (pathsConflict(left, right)) return true;
+    }
+  }
+  return false;
+}
+
+function getStringPaths(value: unknown): string[] {
+  if (typeof value === 'string' && value.trim()) return [value];
+  if (Array.isArray(value)) {
+    return value.filter((item): item is string => typeof item === 'string' && item.trim().length > 0);
+  }
+  return [];
+}
+
+function extractReadPaths(call: ToolCall): string[] {
   const args = call.function.arguments;
   switch (call.function.name) {
     case 'read_file':
-      return Array.isArray(args.paths) ? null : String(args.path || '');
+      return [...getStringPaths(args.path), ...getStringPaths(args.paths)];
     case 'list_directory':
-      return String(args.path || '');
     case 'search_files':
-      return String(args.path || '');
+      return getStringPaths(args.path);
     default:
-      return null;
+      return [];
   }
 }
 
-function extractWritePath(call: ToolCall): string | null {
+function extractWritePaths(call: ToolCall): string[] {
   const args = call.function.arguments;
   switch (call.function.name) {
     case 'write_file':
-      return String(args.path || '');
     case 'edit_file':
-      return String(args.path || '');
+      return getStringPaths(args.path);
     case 'delete_file':
-      return args.paths && Array.isArray(args.paths) && args.paths.length > 0
-        ? String(args.paths[0] || '')
-        : String(args.path || '');
+      return [...getStringPaths(args.path), ...getStringPaths(args.paths)];
     case 'file_transfer':
-      return String(args.destination || args.source || '');
+      return [...getStringPaths(args.destination), ...getStringPaths(args.source)];
     case 'download_file':
-      return String(args.destination || '');
+      return getStringPaths(args.destination);
     case 'compress':
-      return String(args.destination || args.path || '');
+      return [...getStringPaths(args.destination), ...getStringPaths(args.path)];
     default:
-      return null;
+      return [];
   }
 }
 
-function extractAffectedPath(call: ToolCall): string | null {
+function extractAffectedPaths(call: ToolCall): string[] {
   const args = call.function.arguments;
   switch (call.function.name) {
     case 'read_file':
-      return Array.isArray(args.paths) ? null : String(args.path || '');
+      return [...getStringPaths(args.path), ...getStringPaths(args.paths)];
     case 'write_file':
-      return String(args.path || '');
     case 'edit_file':
-      return String(args.path || '');
+      return getStringPaths(args.path);
     case 'delete_file':
-      return args.paths && Array.isArray(args.paths) && args.paths.length > 0
-        ? String(args.paths[0] || '')
-        : String(args.path || '');
+      return [...getStringPaths(args.path), ...getStringPaths(args.paths)];
     case 'list_directory':
-      return String(args.path || '');
     case 'search_files':
-      return String(args.path || '');
+      return getStringPaths(args.path);
     case 'file_transfer':
-      return String(args.source || '');
-    case 'download_file':
-      return null;
+      return getStringPaths(args.source);
     case 'compress':
-      return String(args.path || '');
+      return getStringPaths(args.path);
     default:
-      return null;
+      return [];
   }
 }
 
@@ -267,9 +261,13 @@ export function validateToolArgsQuick(toolName: string, args: Record<string, unk
       }
       break;
     case 'write_file':
-    case 'delete_file':
     case 'compress':
       if (!getString('path')) return `${toolName} 缺少有效的 path 参数`;
+      break;
+    case 'delete_file':
+      if (!getString('path') && !(Array.isArray(args.paths) && args.paths.length > 0)) {
+        return 'delete_file 需要 path 或非空 paths 参数';
+      }
       break;
     case 'list_directory':
       if (!getString('path')) return 'list_directory 缺少 path 参数';
@@ -306,6 +304,9 @@ export function validateToolArgsQuick(toolName: string, args: Record<string, unk
     case 'edit_file':
       if (!getString('path')) return 'edit_file 缺少 path 参数';
       if (args.old_text === undefined || args.old_text === null) return 'edit_file 缺少 old_text 参数';
+      if (typeof args.old_text === 'string' && args.old_text.trim().length === 0) {
+        return 'edit_file 的 old_text 不能为空或纯空白';
+      }
       if (args.new_text === undefined || args.new_text === null) return 'edit_file 缺少 new_text 参数';
       break;
   }

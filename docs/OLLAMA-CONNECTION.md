@@ -1,4 +1,4 @@
-# LLM 连接指南（0.18.4）
+# LLM 连接指南（0.18.5）
 
 Metona 支持五种连接：
 
@@ -38,7 +38,7 @@ Agent 参数：
 | 提供商 | 实际参数 |
 |---|---|
 | Ollama | `options.num_predict` |
-| OpenAI 兼容 | `max_tokens`；o1/o3/o4/gpt-5 等推理模型使用 `max_completion_tokens` |
+| OpenAI 兼容 | `max_tokens`；仅当服务端明确要求时自动回退 `max_completion_tokens` |
 | Anthropic 兼容 | `max_tokens`（必填） |
 
 - 提供商下拉框在地址输入框上方；切换后立即保存。

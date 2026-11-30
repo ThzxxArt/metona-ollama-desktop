@@ -7,9 +7,11 @@
 import { state, KEYS } from '../state/state.js';
 import { OllamaAPI } from '../api/ollama.js';
 import { logInfo, logWarn, logError } from './log-service.js';
-import { API_MAX_RETRIES } from './agent/state.js';
-import { validatePathSandbox, checkCommandSafety, snapshotSafetyState, restoreSafetyState, resetAllSafetyState, classifyError, calculateBackoff } from './agent-safety.js';
+import { checkCommandSafety, snapshotSafetyState, restoreSafetyState, resetAllSafetyState, classifyError } from './agent-safety.js';
 import { getWorkspaceDirPath } from './workspace-state.js';
+import { validateToolPathArgs, setToolPathArg } from '../../shared/security/path-policy.js';
+import { LLM_RETRY_POLICY, createAbortError, isAbortError, runWithRetry } from './agent/request-supervisor.js';
+import { getThinkLevel } from './agent/prompt.js';
 import type { ToolResult, ToolCall, ToolDefinition, OllamaStreamChunk } from '../types.js';
 
 const SUB_AGENT_MAX_LOOPS = 10;    // 子代理最多 10 轮
@@ -113,17 +115,7 @@ function toolResultEnvelope(toolName: string, payload: unknown): string {
   return `<<<TOOL_RESULT_START name="${toolName}">>>\n${typeof payload === 'string' ? payload : JSON.stringify(payload)}\n<<<TOOL_RESULT_END>>>`;
 }
 
-/** 子代理文件路径沙箱覆盖的全部工具（与主 Agent 的 FILE_PATH_TOOLS 对齐） */
-const SUB_FILE_TOOLS = new Set([
-  'read_file', 'write_file', 'edit_file', 'delete_file',
-  'list_directory', 'search_files', 'compress',
-  'file_transfer', 'download_file',
-]);
-
-/** 从工具参数中提取首个路径类参数（path/source/destination） */
-function extractPathArg(args: Record<string, unknown>): string {
-  return String(args?.path || args?.source || args?.destination || '');
-}
+/** 子代理文件路径参数校验统一委托 shared/security/path-policy。 */
 
 export async function executeSubAgent(
   task: string,
@@ -201,66 +193,102 @@ export async function executeSubAgent(
       let content = '';
       let toolCalls: Array<{ name: string; arguments: Record<string, unknown> }> = [];
 
-      // LLM 调用重试循环 — 瞬态错误时指数退避重试，与主 Agent 一致
-      let llmSuccess = false;
-      let llmLastError: Error | null = null;
-
-      for (let apiAttempt = 0; apiAttempt <= API_MAX_RETRIES; apiAttempt++) {
-        // 重试前重置本轮状态
-        if (apiAttempt > 0) {
-          content = '';
-          toolCalls = [];
-          const retryDelay = calculateBackoff(apiAttempt - 1, 1000);
-          logWarn(`子 Agent API 重试 ${apiAttempt}/${API_MAX_RETRIES}: ${retryDelay}ms 后重试`, llmLastError?.message || '');
-          await new Promise(r => setTimeout(r, retryDelay));
+      const appendToolCall = (tc: { index?: number; function?: { name?: string; arguments?: unknown } }): void => {
+        if (!tc?.function) return;
+        const rawArgs = tc.function.arguments;
+        let parsed: Record<string, unknown> = {};
+        if (typeof rawArgs === 'string') {
+          try {
+            parsed = JSON.parse(rawArgs) as Record<string, unknown>;
+          } catch {
+            parsed = {};
+          }
+        } else if (rawArgs && typeof rawArgs === 'object') {
+          parsed = rawArgs as Record<string, unknown>;
         }
 
-        // 重试前检查中止信号
-        if (subAgentAC.signal.aborted) break;
+        const index = (tc as { index?: number }).index;
+        const name = tc.function.name;
+        if (name) {
+          if (!toolWhitelist.has(name)) return;
+          if (typeof index === 'number' && toolCalls[index] && toolCalls[index].name === name) {
+            Object.assign(toolCalls[index].arguments, parsed);
+            return;
+          }
+          const existing = toolCalls.findIndex((c) => c.name === name);
+          if (existing >= 0) {
+            Object.assign(toolCalls[existing].arguments, parsed);
+            return;
+          }
+          toolCalls.push({ name, arguments: parsed });
+          return;
+        }
+        // 参数分片：合并到最后一个工具调用
+        const last = toolCalls[toolCalls.length - 1];
+        if (last) Object.assign(last.arguments, parsed);
+      };
 
-        try {
-          await api.chatStream({
-            model,
-            messages,
-            stream: true,
-            think: false,
-            tools,
-            options: { num_ctx: numCtx }
-          }, (chunk: OllamaStreamChunk) => {
-            if (chunk.message?.content) content += chunk.message.content;
-            if (chunk.message?.tool_calls?.length) {
-              for (const tc of chunk.message.tool_calls) {
-                if (tc.function?.name && toolWhitelist.has(tc.function.name)) {
-                  toolCalls.push({ name: tc.function.name, arguments: tc.function.arguments || {} });
-                }
-              }
+      try {
+        await runWithRetry(
+          LLM_RETRY_POLICY,
+          subAgentAC.signal,
+          async (attemptSignal, attemptIndex) => {
+            if (attemptIndex > 0) {
+              content = '';
+              toolCalls = [];
+              logWarn(`子 Agent API 重试 ${attemptIndex}/${LLM_RETRY_POLICY.maxRetries}`, '');
             }
-          }, subAgentAC);
-          llmSuccess = true;
-          break;
-        } catch (err) {
-          if (subAgentAC.signal.aborted) {
-            logWarn('子 Agent LLM 调用被中止', `${loopCount} 轮`);
-            return { success: true, content: '子任务执行已中止', loops: loopCount, duration: Date.now() - startTime, partial: true };
-          }
-          llmLastError = err as Error;
-          const classified = classifyError((err as Error).message);
-          // 永久错误或安全错误：不重试
-          if (!classified.shouldRetry) {
-            logError(`子 Agent 调用${classified.class}错误（不重试）`, (err as Error).message);
-            return { success: false, error: classified.userMessage, loops: loopCount, duration: Date.now() - startTime };
-          }
-          // 未达最大重试次数则继续
-          if (apiAttempt < API_MAX_RETRIES) {
-            continue;
-          }
-        }
-      }
 
-      // 所有重试都失败
-      if (!llmSuccess) {
-        logError('子 Agent 调用失败（已达最大重试）', llmLastError?.message || '未知错误');
-        return { success: false, error: llmLastError?.message || 'LLM 调用失败', loops: loopCount, duration: Date.now() - startTime };
+            const attemptAC = new AbortController();
+            const onAttemptAbort = (): void => attemptAC.abort();
+            if (attemptSignal.aborted) throw createAbortError();
+            attemptSignal.addEventListener('abort', onAttemptAbort, { once: true });
+            try {
+              await api.chatStream(
+                {
+                  model,
+                  messages,
+                  stream: true,
+                  think: getThinkLevel(),
+                  tools,
+                  options: { num_ctx: numCtx },
+                },
+                (chunk: OllamaStreamChunk) => {
+                  if (chunk.message?.content) content += chunk.message.content;
+                  if (chunk.message?.tool_calls?.length) {
+                    for (const tc of chunk.message.tool_calls) appendToolCall(tc);
+                  }
+                },
+                attemptAC,
+              );
+            } finally {
+              attemptSignal.removeEventListener('abort', onAttemptAbort);
+            }
+          },
+          (error) => {
+            const message = (error as Error)?.message || String(error);
+            const classified = classifyError(message);
+            return {
+              retryable:
+                classified.shouldRetry &&
+                !/invalid[_ ]?api[_ ]?key|unauthorized|forbidden|401|403|authentication/i.test(message),
+            };
+          },
+        );
+      } catch (err) {
+        if (isAbortError(err) || subAgentAC.signal.aborted) {
+          logWarn('子 Agent LLM 调用被中止', `${loopCount} 轮`);
+          return { success: true, content: '子任务执行已中止', loops: loopCount, duration: Date.now() - startTime, partial: true };
+        }
+        logError('子 Agent 调用失败（已达最大重试）', (err as Error)?.message || '未知错误');
+        const message = (err as Error)?.message || 'LLM 调用失败';
+        const classified = classifyError(message);
+        return {
+          success: false,
+          error: classified.shouldRetry ? message : classified.userMessage,
+          loops: loopCount,
+          duration: Date.now() - startTime,
+        };
       }
 
       // 无工具调用 → 完成
@@ -279,7 +307,7 @@ export async function executeSubAgent(
         // 工具执行前再次检查中止信号
         if (subAgentAC.signal.aborted) break;
 
-        // 命令安全检查
+        // 命令安全检查（统一策略）
         if (tc.name === 'run_command') {
           const cmdStr = String(tc.arguments?.command || '');
           if (cmdStr) {
@@ -288,29 +316,43 @@ export async function executeSubAgent(
               logWarn(`子 Agent 命令安全拦截: ${cmdSafety.reason}`);
               messages.push({
                 role: 'tool',
-                content: toolResultEnvelope(tc.name, { success: false, error: cmdSafety.reason || '命令被安全规则拦截' }),
+                content: toolResultEnvelope(tc.name, { success: false, error: `禁止执行: ${cmdSafety.reason || '命令被安全规则拦截'}` }),
                 tool_name: tc.name
               });
               continue;
+            }
+            if (cmdSafety.riskLevel === 'high') {
+              const callObj: ToolCall = { type: 'function', function: { name: tc.name, arguments: tc.arguments } };
+              const confirmed = options.confirmHandler ? await options.confirmHandler(callObj) : false;
+              if (!confirmed) {
+                messages.push({
+                  role: 'tool',
+                  content: toolResultEnvelope(tc.name, { success: false, error: `用户取消了高风险操作：${cmdSafety.reason || '高风险命令'}` }),
+                  tool_name: tc.name
+                });
+                continue;
+              }
+              if (subAgentAC.signal.aborted) break;
             }
           }
         }
 
-        // 路径沙箱：确保文件操作不超出工作空间
-        if (SUB_FILE_TOOLS.has(tc.name)) {
+        // 路径沙箱：校验所有路径参数，并写回规范化路径
+        {
           const wsDir = getWorkspaceDirPath();
-          const pathArg = extractPathArg(tc.arguments);
-          if (wsDir && pathArg) {
-            const sandbox = validatePathSandbox(pathArg, wsDir);
-            if (!sandbox.valid) {
-              logWarn(`子 Agent 路径沙箱拦截: ${tc.name}(${pathArg}) — ${sandbox.reason}`);
-              messages.push({
-                role: 'tool',
-                content: toolResultEnvelope(tc.name, { success: false, error: sandbox.reason || '路径不在工作空间范围内' }),
-                tool_name: tc.name
-              });
-              continue;
-            }
+          const platform = typeof window !== 'undefined' ? window.metonaDesktop?.sys?.platform : undefined;
+          const validation = validateToolPathArgs(tc.name, tc.arguments, wsDir, { platform });
+          if (!validation.ok) {
+            logWarn(`子 Agent 路径沙箱拦截: ${tc.name} — ${validation.reason}`);
+            messages.push({
+              role: 'tool',
+              content: toolResultEnvelope(tc.name, { success: false, error: validation.reason || '路径不在工作空间范围内' }),
+              tool_name: tc.name
+            });
+            continue;
+          }
+          for (const entry of validation.paths) {
+            if (entry.normalized !== entry.value) setToolPathArg(tc.arguments, entry.field, entry.normalized);
           }
         }
 

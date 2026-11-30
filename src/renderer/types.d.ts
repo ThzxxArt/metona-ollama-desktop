@@ -251,6 +251,8 @@ export interface MetonaDesktopAPI {
     read: () => Promise<{ success: boolean; content?: string; error?: string }>;
     write: (content: string, reason?: string) => Promise<{ success: boolean; error?: string }>;
     init: () => Promise<{ success: boolean; action: string; existed: boolean; valid: boolean; backedUp?: string; error?: string }>;
+    /** 恢复前把现有 MEMORY.md 复制为 MEMORY.md.bak-<ts>（0.18.5） */
+    backup?: () => Promise<{ success: boolean; existed?: boolean; path?: string; error?: string }>;
   };
 }
 
@@ -373,6 +375,8 @@ export type LoopState =
 
 /** Agent Loop 上下文（可序列化，支持暂停/恢复） */
 export interface LoopContext {
+  /** 运行所有权 ID（0.18.5） */
+  runId?: string;
   /** 状态机当前状态 */
   state: LoopState;
   /** 会话 ID */

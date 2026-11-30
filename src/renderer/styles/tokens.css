@@ -1,0 +1,173 @@
+/* ═══════════════════════════════════════════════════════════════
+   Metona Ollama — Design Tokens
+   统一颜色、尺寸与可访问性对比度变量。
+   本文件最后加载，覆盖 style.css / dark-theme.css 中的历史值。
+   ═══════════════════════════════════════════════════════════════ */
+
+:root {
+    color-scheme: light;
+
+    /* ── 布局尺寸 ── */
+    --log-width: 280px;
+    --workspace-width: 400px;
+    --header-height: 56px;
+
+    /* ── 背景 ── */
+    --bg-solid: #FAF7F2;
+    --bg-card: #FFFFFF;
+    --bg-card-hover: #FFF8F0;
+    --bg-secondary: #F5F0E8;
+    --bg-tertiary: #EFE8DD;
+    --bg-layer: #F5F0E8;
+    --bg-layer-alt: #FBF6EE;
+    --bg-hover: #FFF8F0;
+
+    /* ── 文字 ── */
+    --text-primary: #2D2016;
+    --text-secondary: #6E6355;
+    --text-tertiary: #7D7264;
+    --text-muted: #6E6355;
+    --text-disabled: #B9B0A2;
+
+    /* ── 边框（控件边框保证 3:1 对比度）── */
+    --border-subtle: rgba(0, 0, 0, 0.08);
+    --border-default: rgba(0, 0, 0, 0.14);
+    --border-strong: rgba(0, 0, 0, 0.22);
+    --border-color: rgba(0, 0, 0, 0.14);
+    --border-control: #8C8173;
+    --border-focus: #C9532E;
+    --control-focus: #C9532E;
+
+    /* ── 品牌 / 语义色 ── */
+    --accent: #D9643C;
+    --accent-hover: #C9532E;
+    --accent-primary: #C9532E;
+    --accent-subtle: rgba(217, 100, 60, 0.1);
+    --accent-subtle-hover: rgba(217, 100, 60, 0.16);
+    --primary: #D9643C;
+    --primary-bg: rgba(217, 100, 60, 0.1);
+
+    --critical: #C43D4C;
+    --critical-bg: rgba(196, 61, 76, 0.1);
+    --success: #358A52;
+    --success-bg: rgba(53, 138, 82, 0.1);
+    --caution: #9A6B12;
+    --caution-bg: rgba(154, 107, 18, 0.1);
+
+    /* ── 终端 / 搜索高亮 ── */
+    --terminal-bg: #2D2016;
+    --terminal-text: #F5F0E8;
+    --search-highlight-bg: rgba(255, 205, 60, 0.45);
+    --search-highlight-current-bg: rgba(217, 100, 60, 0.5);
+
+    /* ── 圆角 / 阴影 / 字体 ── */
+    --radius-control: 8px;
+    --radius-sm: 10px;
+    --radius-md: 12px;
+    --radius-lg: 16px;
+    --radius-xl: 20px;
+
+    --shadow-flyout: 0 4px 24px rgba(45, 32, 22, 0.08);
+    --shadow-dialog: 0 12px 48px rgba(45, 32, 22, 0.12);
+    --shadow-tooltip: 0 2px 12px rgba(45, 32, 22, 0.1);
+    --shadow-card: 0 1px 4px rgba(45, 32, 22, 0.04), 0 4px 16px rgba(45, 32, 22, 0.06);
+
+    --font: 'Inter', 'SF Pro Display', -apple-system, 'PingFang SC', 'Noto Sans SC', system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', 'Cascadia Code', 'Fira Code', 'Consolas', monospace;
+
+    --transition: 200ms cubic-bezier(0.25, 0.1, 0.25, 1);
+    --transition-fast: 100ms cubic-bezier(0.25, 0.1, 0.25, 1);
+}
+
+/* 1200–1439：左 240 / 右 340 */
+@media (min-width: 1200px) and (max-width: 1439px) {
+    :root {
+        --log-width: 240px;
+        --workspace-width: 340px;
+    }
+}
+
+/* 1024–1199：左侧日志为抽屉（0 列），右侧 300 */
+@media (min-width: 1024px) and (max-width: 1199px) {
+    :root {
+        --log-width: 0px;
+        --workspace-width: 300px;
+    }
+}
+
+/* < 1024：右侧为覆盖式抽屉，主区域占满 */
+@media (max-width: 1023px) {
+    :root {
+        --log-width: 0px;
+        --workspace-width: 0px;
+    }
+}
+
+:root[data-theme='dark'] {
+    color-scheme: dark;
+
+    --bg-solid: #1A1B26;
+    --bg-card: #24252E;
+    --bg-card-hover: #2A2B36;
+    --bg-secondary: #1F2029;
+    --bg-tertiary: #2A2B36;
+    --bg-layer: #1F2029;
+    --bg-layer-alt: #262732;
+    --bg-hover: #2A2B36;
+
+    --text-primary: #E0E0E8;
+    --text-secondary: #A3A3B8;
+    --text-tertiary: #8A8A9E;
+    --text-muted: #A3A3B8;
+    --text-disabled: #5A5A6E;
+
+    --border-subtle: rgba(255, 255, 255, 0.08);
+    --border-default: rgba(255, 255, 255, 0.14);
+    --border-strong: rgba(255, 255, 255, 0.22);
+    --border-color: rgba(255, 255, 255, 0.14);
+    --border-control: #8A8A9E;
+    --border-focus: #F08A5D;
+    --control-focus: #F08A5D;
+
+    --accent: #F08A5D;
+    --accent-hover: #F5A176;
+    --accent-primary: #F08A5D;
+    --accent-subtle: rgba(240, 138, 93, 0.16);
+    --accent-subtle-hover: rgba(240, 138, 93, 0.24);
+    --primary: #F08A5D;
+    --primary-bg: rgba(240, 138, 93, 0.16);
+
+    --critical: #FF8A95;
+    --critical-bg: rgba(255, 138, 149, 0.14);
+    --success: #6FE08A;
+    --success-bg: rgba(111, 224, 138, 0.14);
+    --caution: #F0C060;
+    --caution-bg: rgba(240, 192, 96, 0.14);
+
+    --terminal-bg: #131318;
+    --terminal-text: #D8D8E4;
+    --search-highlight-bg: rgba(240, 192, 96, 0.38);
+    --search-highlight-current-bg: rgba(240, 138, 93, 0.6);
+
+    --shadow-flyout: 0 4px 24px rgba(0, 0, 0, 0.3);
+    --shadow-dialog: 0 12px 48px rgba(0, 0, 0, 0.4);
+    --shadow-tooltip: 0 2px 12px rgba(0, 0, 0, 0.3);
+    --shadow-card: 0 1px 4px rgba(0, 0, 0, 0.15), 0 4px 16px rgba(0, 0, 0, 0.2);
+}
+
+/* 统一可见焦点，键盘用户始终能定位当前控件 */
+:focus-visible {
+    outline: 2px solid var(--control-focus);
+    outline-offset: 2px;
+}
+
+/* 控件边框使用 --border-control，满足非文本对比度要求 */
+.setting-input,
+.chat-input,
+.history-search-input,
+.model-select,
+.think-level-select,
+.search-bar input[type='text'],
+.searxng-modal .setting-input {
+    border-color: var(--border-control);
+}

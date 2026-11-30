@@ -59,6 +59,8 @@ vi.mock('../src/renderer/services/log-service.js', () => ({
 
 vi.mock('../src/renderer/components/chat-area.js', () => ({
   addToolResultHighlighting: hoisted.addToolResultHighlighting,
+  renderBrowserToolResult: (r: Record<string, unknown>, action = '') =>
+    `<div class="tool-browser-card"><div class="tool-browser-card-meta">已截图 · ${r.width} × ${r.height}${action ? ` · ${action}` : ''}</div></div>`,
 }));
 
 vi.mock('../src/renderer/services/tool-registry.js', () => ({
@@ -231,6 +233,21 @@ describe('workspace 初始化与 Tab', () => {
     expect(items[2].textContent).toContain('🖼️');
     expect(items[3].textContent).toContain('📄');
     expect(el('#wsPreview').style.display).toBe('none');
+  });
+
+  it('Tab 键盘方向键/Home/End 切换页签', () => {
+    const tablist = document.querySelector('.ws-tabs') as HTMLElement;
+    switchToTab('terminal');
+    tablist.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    expect(el('#wsTabTools').classList.contains('active')).toBe(true);
+    tablist.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+    expect(el('#wsTabFiles').classList.contains('active')).toBe(true);
+    tablist.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
+    expect(el('#wsTabTerminal').classList.contains('active')).toBe(true);
+    tablist.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+    expect(el('#wsTabFiles').classList.contains('active')).toBe(true);
+    tablist.dispatchEvent(new KeyboardEvent('keydown', { key: 'x', bubbles: true }));
+    expect(el('#wsTabFiles').classList.contains('active')).toBe(true);
   });
 
   it('空目录与目录加载失败', async () => {
@@ -457,6 +474,24 @@ describe('workspace 工具卡片', () => {
     await new Promise((r) => setTimeout(r, 20));
     expect(document.querySelectorAll('#wsToolsOutput .tool-call-card').length).toBe(1);
     expect(lastToolCard().textContent).toContain('✅ 完成');
+  });
+
+  it('browser 截图卡片只显示尺寸，不渲染 base64', async () => {
+    clearToolCardsExternal();
+    addToolCard(tool('browser', { action: 'screenshot' }, null, 'running'));
+    updateToolCard(
+      tool(
+        'browser',
+        { action: 'screenshot' },
+        { success: true, png: 'BASE64_SHOULD_NOT_RENDER', width: 1024, height: 768 },
+        'success',
+      ),
+    );
+    await new Promise((r) => setTimeout(r, 20));
+    const card = lastToolCard();
+    expect(card.querySelector('.tool-browser-card-meta')?.textContent).toContain('1024 × 768');
+    expect(card.innerHTML).not.toContain('BASE64_SHOULD_NOT_RENDER');
+    expect(card.innerHTML).not.toContain('png');
   });
 
   it('清空按钮与 clearToolCardsExternal 恢复空闲态', async () => {
@@ -710,6 +745,20 @@ describe('workspace 文件浏览', () => {
 
     el('#wsPreviewClose').click();
     expect(el('#wsPreview').style.display).toBe('none');
+  });
+
+  it('文件项支持 Enter/Space 键盘打开', async () => {
+    hoisted.readFile.mockResolvedValue({ success: true, content: 'keyboard' });
+    await loadFilesFixture();
+    const item = document.querySelector('#wsFileList .ws-file-item[data-name="a.ts"]') as HTMLElement;
+    item.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(el('#wsPreviewContent').textContent).toContain('keyboard');
+    el('#wsPreviewClose').click();
+    item.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(el('#wsPreview').style.display).toBe('');
+    el('#wsPreviewClose').click();
   });
 
   it('文件读取失败/异常不显示预览，非桌面环境直接返回', async () => {

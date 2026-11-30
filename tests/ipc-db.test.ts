@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 const hoisted = vi.hoisted(() => ({
   handlers: new Map<string, (...args: unknown[]) => unknown>(),
+  invalidateConnection: vi.fn(),
   db: {
     saveSession: vi.fn(() => 's1'),
     getSession: vi.fn(() => ({ id: 's1' })),
@@ -45,6 +46,9 @@ vi.mock('../src/main/window-state.js', () => ({
 }));
 
 vi.mock('../src/main/db/sqlite.js', () => hoisted.db);
+vi.mock('../src/main/ollama/config.js', () => ({
+  invalidateOllamaSettingsCache: hoisted.invalidateConnection,
+}));
 
 import { registerDbIPC } from '../src/main/ipc/db.js';
 
@@ -149,6 +153,17 @@ describe('IPC db', () => {
     await expect(invoke('db:getSetting', 'k')).resolves.toBeNull();
     await expect(invoke('db:getSetting', '', 'fallback')).resolves.toBe('fallback');
     await expect(invoke('db:saveSetting', '', 1)).resolves.toMatchObject({ success: false });
+  });
+
+  it('写入 ollama.connection 时使主进程连接缓存失效', async () => {
+    await expect(invoke('db:saveSetting', 'ollama.connection', { provider: 'ollama' })).resolves.toEqual({
+      success: true,
+    });
+    expect(hoisted.invalidateConnection).toHaveBeenCalledTimes(1);
+    await invoke('db:saveSettingsBatch', [{ key: 'k', value: 1 }]);
+    expect(hoisted.invalidateConnection).toHaveBeenCalledTimes(1);
+    await invoke('db:saveSettingsBatch', [{ key: 'ollama.connection', value: { provider: 'ollama' } }]);
+    expect(hoisted.invalidateConnection).toHaveBeenCalledTimes(2);
   });
 
   it('轨迹读写', async () => {

@@ -35,6 +35,7 @@ beforeEach(() => {
   hoisted.executeTool.mockReset();
   clearToolCache();
   state.set('httpTimeout', 900_000);
+  state.set('commandTimeout', 0);
 });
 
 afterEach(() => {
@@ -57,12 +58,13 @@ describe('getAdjustedToolTimeout', () => {
     expect(getAdjustedToolTimeout('download_file', {})).toBe(0);
   });
 
-  it('run_command 按命令内容分级', () => {
-    expect(getAdjustedToolTimeout('run_command', { command: 'npm install left-pad' })).toBe(300_000);
-    expect(getAdjustedToolTimeout('run_command', { command: 'cargo build' })).toBe(180_000);
-    expect(getAdjustedToolTimeout('run_command', { command: 'npm test' })).toBe(120_000);
-    expect(getAdjustedToolTimeout('run_command', { command: 'ls -la' })).toBe(120_000);
-    expect(getAdjustedToolTimeout('run_command', {})).toBe(60_000);
+  it('run_command 默认不设工具级超时，按设置值生效', () => {
+    state.set('commandTimeout', 0);
+    expect(getAdjustedToolTimeout('run_command', { command: 'npm install left-pad' })).toBe(0);
+    expect(getAdjustedToolTimeout('run_command', { command: 'cargo build' })).toBe(0);
+    expect(getAdjustedToolTimeout('run_command', {})).toBe(0);
+    state.set('commandTimeout', 600_000);
+    expect(getAdjustedToolTimeout('run_command', { command: 'npm test' })).toBe(600_000);
   });
 
   it('视频抓取与大文件写入使用特殊超时', () => {
@@ -92,6 +94,7 @@ describe('executeToolWithTimeout', () => {
     vi.useFakeTimers();
     const kill = vi.fn(async () => ({ success: true }));
     (window as unknown as { metonaDesktop: unknown }).metonaDesktop = { workspace: { cmdKill: kill } };
+    state.set('commandTimeout', 120_000);
     hoisted.executeTool.mockReturnValue(new Promise(() => {}));
     const pending = executeToolWithTimeout('run_command', { command: 'sleep 999' });
     await vi.advanceTimersByTimeAsync(120_000);
@@ -161,10 +164,16 @@ describe('hasPathDependency', () => {
     ).toBe(false);
   });
 
-  it('批量读取 paths 数组不参与路径依赖', () => {
+  it('批量读取 paths 数组全部参与路径依赖', () => {
     expect(
       hasPathDependency(call('read_file', { paths: ['/ws/a.txt'] }), [call('write_file', { path: '/ws/a.txt' })]),
-    ).toBe(false);
+    ).toBe(true);
+    expect(
+      hasPathDependency(call('read_file', { paths: ['/ws/a.txt', '/ws/b.txt'] }), [
+        call('write_file', { path: '/ws/c.txt' }),
+        call('write_file', { path: '/ws/b.txt' }),
+      ]),
+    ).toBe(true);
   });
 
   it('delete_file 批量 paths 使用第一个路径', () => {

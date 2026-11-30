@@ -36,10 +36,11 @@ export const KEYBINDS: Keybind[] = [
 /** 检查是否有模态框打开 */
 function isModalOpen(): boolean {
   const modals = ['#settingsModal', '#historyModal', '#helpModal', '#toolsModal',
-    '#tokenDashboardModal', '#toolConfirmModal', '#searxngModal', '#memoryModal'];
+    '#tokenDashboardModal', '#toolConfirmModal', '#searxngModal', '#memoryModal',
+    '#metricsDashboardModal', '#lightbox', '#promptModal'];
   for (const sel of modals) {
     const el = document.querySelector(sel) as HTMLElement | null;
-    if (el && el.style.display !== 'none') return true;
+    if (el && el.style.display !== 'none' && !el.hidden) return true;
   }
   return false;
 }
@@ -53,10 +54,17 @@ function closeAllModals(): void {
     { closeId: 'btnCloseTools' },
     { closeId: 'btnCloseTokenDashboard' },
     { closeId: 'btnCloseSearxng' },
+    { closeId: 'btnCloseMetricsDashboard' },
+    { closeId: 'btnCloseLightbox' },
   ];
   for (const { closeId } of closeIds) {
     const btn = document.getElementById(closeId);
     if (btn) btn.click();
+  }
+  // 关闭 prompt（取消按钮）
+  const promptModal = document.getElementById('promptModal');
+  if (promptModal && promptModal.style.display !== 'none') {
+    document.getElementById('promptCancelBtn')?.click();
   }
   // 关闭记忆面板
   const memModal = document.getElementById('memoryModal');
@@ -104,6 +112,9 @@ async function clearChat(): Promise<void> {
 /** 初始化快捷键系统 */
 export function initKeybindManager(): void {
   document.addEventListener('keydown', (e: KeyboardEvent) => {
+    // 输入法组合期间不触发全局快捷键
+    if (e.isComposing || e.keyCode === 229) return;
+
     // ── Esc：关闭弹窗（最高优先级）──
     if (e.key === 'Escape') {
       if (isModalOpen()) {

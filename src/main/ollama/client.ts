@@ -18,6 +18,7 @@ import { getOllamaSecretStore } from './secret-store.js';
 import { classifyHttpError, classifyNetworkError, OllamaRequestError } from './errors.js';
 import * as openai from '../llm/openai.js';
 import * as anthropic from '../llm/anthropic.js';
+import type { ProviderAdapter, ThirdPartyProvider } from '../llm/provider.js';
 import type {
   OllamaChatRequestBody,
   OllamaEmbedResponse,
@@ -32,6 +33,15 @@ import type {
 export interface OllamaClientOptions {
   /** 单次非流式请求超时，默认读取设置 */
   timeoutMs?: number;
+}
+
+const thirdPartyAdapters: Record<ThirdPartyProvider, ProviderAdapter> = { openai, anthropic };
+
+/** 按 provider 选择第三方适配器；ollama 返回 null 走原生 NDJSON。 */
+function getThirdPartyAdapter(): ProviderAdapter | null {
+  const provider = loadOllamaSettings().provider;
+  if (provider !== 'openai' && provider !== 'anthropic') return null;
+  return thirdPartyAdapters[provider];
 }
 
 function authHeaders(): Record<string, string> {
@@ -105,49 +115,46 @@ async function requestJson<T>(
 }
 
 export async function getVersion(): Promise<OllamaVersionResponse> {
-  const provider = loadOllamaSettings().provider;
-  if (provider && provider !== 'ollama') {
-    const result = provider === 'openai' ? await openai.testConnection() : await anthropic.testConnection();
+  const settings = loadOllamaSettings();
+  const adapter = getThirdPartyAdapter();
+  if (adapter && settings.provider !== 'ollama') {
+    const result = await adapter.testConnection();
     if (!result.ok) {
-      throw new OllamaRequestError(result.error || `${provider} 连接失败`, result.errorKind || 'unknown');
+      throw new OllamaRequestError(result.error || `${settings.provider} 连接失败`, result.errorKind || 'unknown');
     }
-    return { version: result.version || 'compatible', provider };
+    return { version: result.version || 'compatible', provider: settings.provider };
   }
   const version = await requestJson<OllamaVersionResponse>('/api/version');
   return { ...version, provider: 'ollama' };
 }
 
 export async function listModels(): Promise<OllamaModelsResponse> {
-  const provider = loadOllamaSettings().provider;
-  if (provider === 'openai') return openai.listModels();
-  if (provider === 'anthropic') return anthropic.listModels();
+  const adapter = getThirdPartyAdapter();
+  if (adapter) return adapter.listModels();
   return requestJson<OllamaModelsResponse>('/api/tags');
 }
 
 export async function psModels(): Promise<OllamaPsResponse> {
-  const provider = loadOllamaSettings().provider;
-  if (provider && provider !== 'ollama') return { models: [] };
+  const adapter = getThirdPartyAdapter();
+  if (adapter) return { models: [] };
   return requestJson<OllamaPsResponse>('/api/ps');
 }
 
 export async function showModel(model: string): Promise<OllamaShowResponse> {
-  const provider = loadOllamaSettings().provider;
-  if (provider === 'openai') return openai.showModel(model);
-  if (provider === 'anthropic') return anthropic.showModel(model);
+  const adapter = getThirdPartyAdapter();
+  if (adapter) return adapter.showModel(model);
   return requestJson<OllamaShowResponse>('/api/show', { model });
 }
 
 export async function embed(model: string, input: string): Promise<OllamaEmbedResponse> {
-  const provider = loadOllamaSettings().provider;
-  if (provider === 'openai') return openai.embed(model, input);
-  if (provider === 'anthropic') return anthropic.embed(model, input);
+  const adapter = getThirdPartyAdapter();
+  if (adapter) return adapter.embed(model, input);
   return requestJson<OllamaEmbedResponse>('/api/embed', { model, input });
 }
 
 export async function chat(body: OllamaChatRequestBody, signal?: AbortSignal): Promise<unknown> {
-  const provider = loadOllamaSettings().provider;
-  if (provider === 'openai') return openai.chat(body, signal);
-  if (provider === 'anthropic') return anthropic.chat(body, signal);
+  const adapter = getThirdPartyAdapter();
+  if (adapter) return adapter.chat(body, signal);
   return requestJson(
     '/api/chat',
     { ...withOllamaOutputLimit(body), stream: false },
@@ -164,9 +171,8 @@ export async function generate(
 }
 
 export async function testConnection(): Promise<OllamaTestResult> {
-  const provider = loadOllamaSettings().provider;
-  if (provider === 'openai') return openai.testConnection();
-  if (provider === 'anthropic') return anthropic.testConnection();
+  const adapter = getThirdPartyAdapter();
+  if (adapter) return adapter.testConnection();
 
   const started = Date.now();
   try {
@@ -196,9 +202,8 @@ export async function chatStream(
   onChunk: (chunk: OllamaStreamChunk) => void,
   signal?: AbortSignal,
 ): Promise<void> {
-  const provider = loadOllamaSettings().provider;
-  if (provider === 'openai') return openai.chatStream(body, onChunk, signal);
-  if (provider === 'anthropic') return anthropic.chatStream(body, onChunk, signal);
+  const adapter = getThirdPartyAdapter();
+  if (adapter) return adapter.chatStream(body, onChunk, signal);
   if (signal?.aborted) return;
   const response = await request(
     '/api/chat',

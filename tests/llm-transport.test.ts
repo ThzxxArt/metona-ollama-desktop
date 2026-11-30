@@ -38,6 +38,19 @@ describe('第三方 LLM 传输', () => {
     await expect(providerJson('https://x.test', {}, { service: 'Test' })).rejects.toThrow('非 JSON');
   });
 
+  it('JSON 响应正常解析', async () => {
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    await expect(providerJson('https://x.test', {}, { service: 'Test' })).resolves.toEqual({ ok: true });
+  });
+
+  it('400/422 保留状态码与响应细节', async () => {
+    fetchMock.mockResolvedValueOnce(new Response('response_format is not supported', { status: 422 }));
+    await expect(providerFetch('https://x.test', {}, { service: 'Test' })).rejects.toMatchObject({
+      status: 422,
+      message: expect.stringContaining('response_format is not supported'),
+    });
+  });
+
   it('超时分类', async () => {
     fetchMock.mockImplementationOnce(
       (_url: string, init: RequestInit) =>

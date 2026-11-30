@@ -647,6 +647,44 @@ describe('runAgentLoop 中止与异常', () => {
     expect(hoisted.setSubAgentConfirmHandler).toHaveBeenCalledWith(expect.any(Function));
     expect(hoisted.setSubAgentConfirmHandler).toHaveBeenLastCalledWith(null);
   });
+
+  it('非副作用工具结果级瞬态错误会重试', async () => {
+    vi.useFakeTimers();
+    let call = 0;
+    const chatStream = vi.fn(async (_params: any, onChunk: any) => {
+      call++;
+      if (call === 1) onChunk(toolChunk('read_file', { path: 'a.txt' }));
+      else onChunk(finalChunk('done'));
+    });
+    hoisted.executeTool.mockReset();
+    hoisted.executeTool
+      .mockResolvedValueOnce({ success: false, error: 'ECONNRESET' })
+      .mockResolvedValueOnce({ success: true, content: 'ok' });
+    state.set(KEYS.API, makeApi(chatStream));
+    const callbacks = makeCallbacks();
+    const run = runAgentLoop('读文件', [], [], callbacks);
+    await vi.advanceTimersByTimeAsync(5_000);
+    await run;
+    expect(hoisted.executeTool).toHaveBeenCalledTimes(2);
+    expect(callbacks.onToolCallResult).toHaveBeenCalled();
+    expect(callbacks.onToolCallError).not.toHaveBeenCalled();
+  });
+
+  it('副作用工具失败不自动重试', async () => {
+    let call = 0;
+    const chatStream = vi.fn(async (_params: any, onChunk: any) => {
+      call++;
+      if (call === 1) onChunk(toolChunk('write_file', { path: 'a.txt', content: 'x' }));
+      else onChunk(finalChunk('done'));
+    });
+    hoisted.executeTool.mockReset();
+    hoisted.executeTool.mockResolvedValue({ success: false, error: 'ECONNRESET' });
+    state.set(KEYS.API, makeApi(chatStream));
+    const callbacks = makeCallbacks();
+    await runAgentLoop('写文件', [], [], callbacks);
+    expect(hoisted.executeTool).toHaveBeenCalledTimes(1);
+    expect(callbacks.onToolCallError).toHaveBeenCalled();
+  });
 });
 
 // ═══════════════════════════════════════════════════════════════

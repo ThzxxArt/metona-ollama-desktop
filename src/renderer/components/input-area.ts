@@ -19,6 +19,7 @@ import { runAgentLoop } from '../services/agent-engine.js';
 import { buildHistoryMessages } from '../services/history-builder.js';
 import { estimateTokens } from '../services/context-manager.js';
 import { showToolConfirm } from './tool-confirm-modal.js';
+import { getActiveRun } from '../services/agent/run-context.js';
 import { logInfo, logStream, logError, logSuccess, logWarn, resetVideoProgress, updateVideoProgress } from '../services/log-service.js';
 import type { ChatSession, ChatMessage, OllamaStreamChunk, FileContent, ChatFile, ToolCallRecord } from '../types.js';
 
@@ -52,7 +53,7 @@ function getFileIcon(filename: string): string {
   const name = filename.toLowerCase();
   if (name === 'dockerfile') return '🐳';
   if (name === 'makefile' || name === 'gnumakefile') return '🔨';
-  const ext = filename.split('.').pop()?.toLowerCase() || '';
+  const ext = filename.split('.').pop()!.toLowerCase();
   const map: Record<string, string> = { py: '🐍', js: '💛', ts: '🔷', java: '☕', go: '🐹', rs: '🦀', cpp: '⚙️', c: '⚙️', sh: '🐚', html: '🌐', css: '🎨', json: '📋', md: '📝', txt: '📄', sql: '🗃️', csv: '📊' };
   return map[ext] || '📄';
 }
@@ -60,7 +61,7 @@ function getFileIcon(filename: string): string {
 function isTextFile(name: string): boolean {
   const lower = name.toLowerCase();
   if (lower === 'dockerfile' || lower === 'makefile') return true;
-  const ext = lower.split('.').pop() || '';
+  const ext = lower.split('.').pop()!;
   return TEXT_EXTENSIONS.has(ext);
 }
 
@@ -85,6 +86,9 @@ export function initInputArea(): void {
 
   chatInputEl.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey) {
+      // Ctrl/Cmd/Alt+Enter 由 keybind-manager 统一处理；这里必须放行，
+      // 否则 textarea 与全局快捷键会各发送一次。
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       e.preventDefault();
       sendMessage();
     }
@@ -812,57 +816,11 @@ function stopGeneration(): void {
 /** Token 预算比例：文件内容最多占用上下文窗口的比例 */
 const FILE_TOKEN_BUDGET_RATIO = 0.3;
 
-// ── 注释剥离 ──
-
-interface CommentRule { single: RegExp | null; multi: [RegExp, string] | null }
-
-const COMMENT_RULES: Record<string, CommentRule> = {
-  javascript:  { single: /\/\/.*$/gm, multi: [/\/\*[\s\S]*?\*\//g, ''] },
-  typescript:  { single: /\/\/.*$/gm, multi: [/\/\*[\s\S]*?\*\//g, ''] },
-  tsx:         { single: /\/\/.*$/gm, multi: [/\/\*[\s\S]*?\*\//g, ''] },
-  jsx:         { single: /\/\/.*$/gm, multi: [/\/\*[\s\S]*?\*\//g, ''] },
-  java:        { single: /\/\/.*$/gm, multi: [/\/\*[\s\S]*?\*\//g, ''] },
-  c:           { single: /\/\/.*$/gm, multi: [/\/\*[\s\S]*?\*\//g, ''] },
-  cpp:         { single: /\/\/.*$/gm, multi: [/\/\*[\s\S]*?\*\//g, ''] },
-  csharp:      { single: /\/\/.*$/gm, multi: [/\/\*[\s\S]*?\*\//g, ''] },
-  go:          { single: /\/\/.*$/gm, multi: [/\/\*[\s\S]*?\*\//g, ''] },
-  rust:        { single: /\/\/.*$/gm, multi: [/\/\*[\s\S]*?\*\//g, ''] },
-  swift:       { single: /\/\/.*$/gm, multi: [/\/\*[\s\S]*?\*\//g, ''] },
-  kotlin:      { single: /\/\/.*$/gm, multi: [/\/\*[\s\S]*?\*\//g, ''] },
-  scala:       { single: /\/\/.*$/gm, multi: [/\/\*[\s\S]*?\*\//g, ''] },
-  css:         { single: null,          multi: [/\/\*[\s\S]*?\*\//g, ''] },
-  python:      { single: /#.*$/gm,      multi: [/('''[\s\S]*?'''|\"\"\"[\s\S]*?\"\"\")/g, ''] },
-  ruby:        { single: /#.*$/gm,      multi: null },
-  perl:        { single: /#.*$/gm,      multi: null },
-  shell:       { single: /#.*$/gm,      multi: null },
-  bash:        { single: /#.*$/gm,      multi: null },
-  r:           { single: /#.*$/gm,      multi: null },
-  yaml:        { single: /#.*$/gm,      multi: null },
-  sql:         { single: /--.*$/gm,     multi: [/\/\*[\s\S]*?\*\//g, ''] },
-  lua:         { single: /--.*$/gm,     multi: [/--\[\[[\s\S]*?\]\]/g, ''] },
-  haskell:     { single: /--.*$/gm,     multi: [/\{-[\s\S]*?-\}/g, ''] },
-  html:        { single: null,          multi: [/<!--[\s\S]*?-->/g, ''] },
-  xml:         { single: null,          multi: [/<!--[\s\S]*?-->/g, ''] },
-  markdown:    { single: null,          multi: [/<!--[\s\S]*?-->/g, ''] },
-};
-
-function stripComments(content: string, language: string): string {
-  const rule = COMMENT_RULES[language];
-  if (!rule) return content;
-
-  let result = content;
-  if (rule.single) result = result.replace(rule.single, '');
-  if (rule.multi) result = result.replace(rule.multi[0], rule.multi[1]);
-
-  // 压缩连续空白行：>2个连续换行 → 2个换行
-  result = result.replace(/\n{3,}/g, '\n\n');
-  return result;
-}
+// ── 文件内容注入 ──
 
 /**
 	 * 构建文件内容 Parts，带 token 预算感知
 	 * - 小文件直接嵌入，大文件按预算截断
-	 * - 代码文件自动剥离注释
 	 */
 
 function buildFileContentParts(fileContents: Array<{ name: string; language: string; content: string }>): string[] {
@@ -876,15 +834,12 @@ function buildFileContentParts(fileContents: Array<{ name: string; language: str
     let text = f.content;
     const rawTokens = estimateTokens(text);
 
-    // 小文件直接使用，大文件剥离注释后截断
+    // 小文件直接使用；大文件按 token 预算截断。
+    // 不做朴素注释剥离：`//` 可能出现在 URL/字符串/正则中，剥离会破坏代码语义。
     if (rawTokens > 500) {
-      const stripped = stripComments(text, lang);
-      const strippedTokens = estimateTokens(stripped);
-      if (strippedTokens > maxSingleFileTokens) {
-        const ratio = Math.min(1, maxSingleFileTokens / strippedTokens);
-        text = stripped.slice(0, Math.floor(stripped.length * ratio));
-      } else {
-        text = stripped;
+      if (rawTokens > maxSingleFileTokens) {
+        const ratio = Math.min(1, maxSingleFileTokens / rawTokens);
+        text = text.slice(0, Math.floor(text.length * ratio));
       }
     }
 
@@ -960,6 +915,40 @@ export async function sendMessage(): Promise<void> {
 
 async function sendMessageWithAgentLoop(text: string, currentSession: ChatSession, model: string): Promise<void> {
   const now = Date.now();
+  const sessionId = currentSession.id;
+  const db = state.get<ChatDB | null>(KEYS.DB);
+
+  /**
+   * 会话所有权守卫：Agent Loop 期间用户可能新建/切换会话。
+   * - 当前仍指向本会话：正常更新 state。
+   * - 已切到别的会话：只更新捕获的旧会话对象并持久化，不渲染、不污染新会话。
+   */
+  const applySessionUpdate = (updater: (session: ChatSession) => ChatSession): ChatSession => {
+    const active = state.get<ChatSession | null>(KEYS.CURRENT_SESSION);
+    const base = active?.id === sessionId ? active : currentSession;
+    const next = updater(base);
+    Object.assign(currentSession, next);
+    if (active?.id === sessionId) {
+      state.set(KEYS.CURRENT_SESSION, next);
+    } else if (db) {
+      void db.saveSession(next).catch((err) => logError('旧会话保存失败', (err as Error).message));
+    }
+    return next;
+  };
+
+  const persistRunSession = async (): Promise<void> => {
+    const active = state.get<ChatSession | null>(KEYS.CURRENT_SESSION);
+    if (active?.id === sessionId) {
+      await saveCurrentSession();
+    } else if (db) {
+      try {
+        await db.saveSession(currentSession);
+      } catch (err) {
+        logError('旧会话保存失败', (err as Error).message);
+      }
+    }
+  };
+
   const msgsToAdd: ChatMessage[] = [];
   const userFiles: ChatFile[] = pendingFiles.map(f => ({ name: f.name, language: f.language, size: f.size }));
 
@@ -1052,7 +1041,7 @@ async function sendMessageWithAgentLoop(text: string, currentSession: ChatSessio
   }
 
   const isFirstMsg = currentSession.messages.length === 0;
-  state.update(KEYS.CURRENT_SESSION, (session: ChatSession) => ({
+  applySessionUpdate((session: ChatSession) => ({
     ...session,
     ...(isFirstMsg && {
       title: truncate(
@@ -1148,13 +1137,13 @@ async function sendMessageWithAgentLoop(text: string, currentSession: ChatSessio
             ...(stats?.prompt_eval_count && { prompt_eval_count: stats.prompt_eval_count }),
             ...(stats?.total_duration && { total_duration: stats.total_duration }),
           };
-          state.update(KEYS.CURRENT_SESSION, (session: ChatSession) => ({
+          applySessionUpdate((session: ChatSession) => ({
             ...session,
             messages: [...session.messages, prevMsg],
             updatedAt: Date.now()
           }));
           // P0-P1 修复：中间迭代消息必须持久化，否则崩溃时前几轮的 assistant 消息全丢失
-          saveCurrentSession().catch(e => logError('onNewIteration 保存失败', String(e)));
+          persistRunSession().catch(e => logError('onNewIteration 保存失败', String(e)));
         }
         currentIterationToolRecords = [];
         // P1-R3 修复：先移除旧 placeholder → 渲染历史 → 创建新 placeholder，避免渲染空隙
@@ -1219,7 +1208,7 @@ async function sendMessageWithAgentLoop(text: string, currentSession: ChatSessio
           ...(loopStats?.prompt_eval_cached_count && { prompt_eval_cached_count: loopStats.prompt_eval_cached_count }),
           ...(loopStats?.total_duration && { total_duration: loopStats.total_duration }),
         };
-        state.update(KEYS.CURRENT_SESSION, (session: ChatSession) => ({
+        applySessionUpdate((session: ChatSession) => ({
           ...session,
           messages: [...session.messages, assistantMsg],
           updatedAt: Date.now()
@@ -1231,7 +1220,7 @@ async function sendMessageWithAgentLoop(text: string, currentSession: ChatSessio
         if (loopStats?.done_reason === 'length') {
           showToast('输出达到模型上限，可发送“继续”让模型接着生成', 'warning', 5000);
         }
-        await saveCurrentSession();
+        await persistRunSession();
       }
     });
   } catch (err) {
@@ -1267,14 +1256,14 @@ async function sendMessageWithAgentLoop(text: string, currentSession: ChatSessio
           ...(abortToolRecords?.length && { toolCalls: abortToolRecords }),
           stopped: true
         };
-        state.update(KEYS.CURRENT_SESSION, (session: ChatSession) => ({
+        applySessionUpdate((session: ChatSession) => ({
           ...session,
           messages: [...session.messages, partialMsg],
           updatedAt: Date.now()
         }));
       }
       appendSystemMessage('⏹ 已停止生成');
-      await saveCurrentSession();
+      await persistRunSession();
     } else {
       // onContent 已经移除 .loading class，不能只查 .loading，否则 partial 内容
       // 永远不会显示 [已中断] 标记。
@@ -1310,21 +1299,25 @@ async function sendMessageWithAgentLoop(text: string, currentSession: ChatSessio
           interrupted: true,
         };
         currentIterationToolRecords = [];
-        state.update(KEYS.CURRENT_SESSION, (session: ChatSession) => ({
+        applySessionUpdate((session: ChatSession) => ({
           ...session,
           messages: [...session.messages, partialMsg],
           updatedAt: Date.now()
         }));
-        await saveCurrentSession();
+        await persistRunSession();
       }
       appendSystemMessage(errMsg);
     }
   } finally {
     clearInterval(monitorInterval);
     clearWorkingHint();
-    state.set(KEYS.IS_STREAMING, false);
-    updateSendButton(false);
-    state.set(KEYS.ABORT_CONTROLLER, null);
+    // 只有当前没有新的 active run 时才清理全局 UI 状态。
+    // 旧 run 的 finally 不得关闭新 run 的流式状态/中止控制器。
+    if (!getActiveRun()) {
+      state.set(KEYS.IS_STREAMING, false);
+      updateSendButton(false);
+      state.set(KEYS.ABORT_CONTROLLER, null);
+    }
   }
 }
 

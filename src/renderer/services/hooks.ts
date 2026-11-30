@@ -11,6 +11,9 @@
 
 import { logInfo, logWarn, logDebug } from './log-service.js';
 import type { HarnessHook, HookPhase, HookResult, HookData, LoopContext } from '../types.js';
+import { evaluateCommand } from '../../shared/security/command-policy.js';
+import { collectToolPathArgs, isObviousSystemPath, validateToolPathArgs } from '../../shared/security/path-policy.js';
+import { getWorkspaceDirPath } from './workspace-state.js';
 
 // ═══════════════════════════════════════════════════════════════
 // Hook 注册表
@@ -123,35 +126,29 @@ export const securityCheckHook: HarnessHook = {
   phase: 'pre_tool',
   priority: 100,
   enabled: true,
-  handler: async (_ctx: LoopContext, data: HookData) => {
+  handler: async (ctx: LoopContext, data: HookData) => {
     const { toolName, toolArgs } = data;
 
-    // 危险命令黑名单
+    // 危险命令：forbidden 永远拒绝；high 只在没有 Agent 确认管线时提前阻断。
     if (toolName === 'run_command' && typeof toolArgs?.command === 'string') {
       const cmd = toolArgs.command as string;
-      const dangerous = ['rm -rf /', 'mkfs', 'dd if=', 'shutdown', 'reboot', ':(){', 'chmod 777 /'];
-      for (const d of dangerous) {
-        if (cmd.toLowerCase().includes(d.toLowerCase())) {
-          return { passed: false, message: `危险命令被拦截: ${cmd.slice(0, 100)}` };
-        }
-      }
-      if (/(\||>|<)\s*(sh|bash|zsh|powershell|cmd)/i.test(cmd)) {
-        return { passed: false, message: `禁止通过管道执行 shell: ${cmd.slice(0, 100)}` };
+      const risk = evaluateCommand(cmd);
+      if (risk.risk === 'forbidden' || (risk.risk === 'high' && !ctx.runId)) {
+        return { passed: false, message: risk.reason || `危险命令被拦截: ${cmd.slice(0, 100)}` };
       }
     }
 
     // 受保护路径不可删除
-    if (toolName === 'delete_file') {
-      const protectedPaths = ['/etc', '/sys', '/proc', '/dev', '/boot', 'c:\\windows', '.ssh', '.gnupg'];
-      // 检查 path 和 paths 数组中的所有路径
-      const pathsToCheck: string[] = [];
-      if (typeof toolArgs?.path === 'string') pathsToCheck.push(toolArgs.path);
-      if (Array.isArray(toolArgs?.paths)) pathsToCheck.push(...(toolArgs.paths as unknown[]).map(p => String(p)));
-      for (const p of pathsToCheck) {
-        const lower = p.toLowerCase();
-        for (const pp of protectedPaths) {
-          if (lower.includes(pp)) {
-            return { passed: false, message: `受保护路径不可删除: ${p}` };
+    if (toolName === 'delete_file' && toolArgs) {
+      const workspaceDir = getWorkspaceDirPath();
+      const validation = validateToolPathArgs(toolName, toolArgs, workspaceDir, { platform: window.metonaDesktop?.sys?.platform });
+      if (!validation.ok) {
+        return { passed: false, message: validation.reason || '受保护路径不可删除' };
+      }
+      if (!workspaceDir) {
+        for (const entry of collectToolPathArgs(toolName, toolArgs)) {
+          if (isObviousSystemPath(entry.value, window.metonaDesktop?.sys?.platform)) {
+            return { passed: false, message: `受保护路径不可删除: ${entry.value}` };
           }
         }
       }

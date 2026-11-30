@@ -12,7 +12,7 @@ export function createMenu(): void {
       submenu: [
         {
           label: '新建会话',
-          accelerator: 'Ctrl+N',
+          accelerator: 'CommandOrControl+N',
           click: () => mainWindow?.webContents.send('menu-action', 'new-chat')
         },
         { type: 'separator' },
@@ -22,13 +22,13 @@ export function createMenu(): void {
         },
         {
           label: '导出会话',
-          accelerator: 'Ctrl+Shift+E',
+          accelerator: 'CommandOrControl+Shift+E',
           click: () => mainWindow?.webContents.send('menu-action', 'export')
         },
         { type: 'separator' },
         {
           label: '退出',
-          accelerator: 'Ctrl+Q',
+          accelerator: 'CommandOrControl+Q',
           click: () => {
             setQuitting();
             app.quit();

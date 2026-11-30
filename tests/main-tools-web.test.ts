@@ -5,6 +5,13 @@ const h = vi.hoisted(() => {
   return {
     settings,
     getSetting: vi.fn((key: string, fallback: unknown) => (settings.has(key) ? settings.get(key) : fallback)),
+    saveSetting: vi.fn(),
+    fetchImpl: vi.fn(),
+    secretKey: '',
+    setSearchKey: vi.fn(async (key: string) => {
+      h.secretKey = key;
+      return { success: true, persisted: true };
+    }),
     netCheck: vi.fn(async () => ({ ok: true }) as { ok: boolean; reason?: string }),
     browserOpen: vi.fn(async () => ({ success: true }) as { success: boolean; error?: string }),
     browserExtract: vi.fn(async () => ({ success: true, text: '' }) as { success: boolean; text?: string }),
@@ -25,13 +32,79 @@ vi.mock('../src/main/tool-handlers-shared.js', () => ({
   resolvePath: (p: string) => p,
 }));
 vi.mock('../src/main/workspace.js', () => ({ getWorkspaceDir: () => '/tmp/ws' }));
-vi.mock('../src/main/db/sqlite.js', () => ({ getSetting: h.getSetting }));
+vi.mock('../src/main/db/sqlite.js', () => ({ getSetting: h.getSetting, saveSetting: h.saveSetting }));
 vi.mock('../src/main/browser.js', () => ({
   browserOpen: h.browserOpen,
   browserExtract: h.browserExtract,
   browserClose: h.browserClose,
 }));
 vi.mock('../src/main/net-guard.js', () => ({ checkPublicHttpUrl: h.netCheck }));
+vi.mock('../src/main/ollama/secret-store.js', () => ({
+  getOllamaSecretStore: () => ({
+    getSearchKey: () => h.secretKey || null,
+    setSearchKey: h.setSearchKey,
+    hasSearchKey: () => Boolean(h.secretKey),
+  }),
+}));
+vi.mock('../src/main/net/safe-http.js', () => ({
+  safeRequest: async (
+    url: string,
+    opts: { method?: string; headers?: Record<string, string>; body?: unknown; maxBytes?: number; onExceed?: string },
+  ) => {
+    const check = await h.netCheck(url);
+    if (!check.ok) throw new Error(check.reason || '安全拦截');
+    const resp = (await h.fetchImpl(url, {
+      method: opts.method,
+      headers: opts.headers,
+      body: opts.body,
+    })) as Response;
+    const max = opts.maxBytes ?? Number.MAX_SAFE_INTEGER;
+    const declared = Number.parseInt(resp.headers.get('content-length') || '', 10);
+    if (Number.isFinite(declared) && declared > max && opts.onExceed === 'error') {
+      throw new Error(
+        `页面过大 (${(declared / 1024 / 1024).toFixed(1)}MB)，超过 ${(max / 1024 / 1024).toFixed(0)}MB 限制`,
+      );
+    }
+    let raw: Buffer;
+    const body = resp.body as unknown as {
+      getReader?: () => { read: () => Promise<{ done: boolean; value?: Uint8Array }>; cancel?: () => Promise<void> };
+    } | null;
+    if (body?.getReader) {
+      const reader = body.getReader();
+      const chunks: Buffer[] = [];
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(Buffer.from(value as Uint8Array));
+      }
+      raw = Buffer.concat(chunks);
+    } else if (resp.arrayBuffer) {
+      raw = Buffer.from(await resp.arrayBuffer());
+    } else {
+      raw = Buffer.from(await resp.text());
+    }
+    if (raw.length > max) {
+      if (opts.onExceed === 'error') {
+        await body?.getReader?.().cancel?.();
+        throw new Error(`响应超过 ${max} 字节限制`);
+      }
+      return {
+        status: resp.status,
+        headers: Object.fromEntries(resp.headers.entries()),
+        url,
+        body: raw.subarray(0, max),
+        truncated: true,
+      };
+    }
+    return {
+      status: resp.status,
+      headers: Object.fromEntries(resp.headers.entries()),
+      url,
+      body: raw,
+      truncated: false,
+    };
+  },
+}));
 
 import { handleWebFetch, handleWebSearch, setHTTPTimeout, getHTTPTimeout } from '../src/main/tools/web.js';
 
@@ -74,7 +147,7 @@ function makeJsonResponse(data: unknown, status = 200): Response {
   } as unknown as Response;
 }
 
-const fetchMock = vi.fn();
+const fetchMock = h.fetchImpl;
 
 /** 在 fake timers 下反复推进时间，直到目标 Promise 落定（处理嵌套计时器） */
 async function advanceUntilSettled<T>(p: Promise<T>, step = 1000, maxSteps = 60): Promise<T> {
@@ -103,6 +176,9 @@ beforeEach(() => {
   vi.useRealTimers();
   h.settings.clear();
   h.getSetting.mockClear();
+  h.saveSetting.mockClear();
+  h.secretKey = '';
+  h.setSearchKey.mockClear();
   h.netCheck.mockReset();
   h.netCheck.mockResolvedValue({ ok: true });
   h.browserOpen.mockReset();

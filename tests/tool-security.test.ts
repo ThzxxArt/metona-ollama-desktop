@@ -12,6 +12,7 @@ import {
   isBlockedFile,
   addBlocklistExemptions,
 } from '../src/main/tool-security.js';
+import { evaluateCommand } from '../src/shared/security/command-policy.js';
 
 const IS_WIN = process.platform === 'win32';
 const HOME = os.homedir();
@@ -150,7 +151,18 @@ describe('tool-security — 命令安全检查', () => {
     expect(checkCommandAllowed('mkfs.ext4 /dev/sda1').ok).toBe(false);
     expect(checkCommandAllowed('dd if=/dev/zero of=/dev/sda').ok).toBe(false);
     expect(checkCommandAllowed('shutdown -h now').ok).toBe(false);
-    expect(checkCommandAllowed('chmod 777 /var/www').ok).toBe(false);
+    // 0.18.5：chmod 777 属于 high（需要确认），主进程只硬拒绝 forbidden。
+    expect(checkCommandAllowed('chmod 777 /var/www').ok).toBe(true);
+    expect(evaluateCommand('chmod 777 /var/www').risk).toBe('high');
+  });
+
+  it('命令分词不误杀 format 作为普通参数', () => {
+    expect(checkCommandAllowed('npm run format').ok).toBe(true);
+    expect(checkCommandAllowed('git log --format=%H').ok).toBe(true);
+    expect(checkCommandAllowed('git commit -m "format"').ok).toBe(true);
+    expect(checkCommandAllowed('eslint --format json').ok).toBe(true);
+    expect(evaluateCommand('format D:').risk).toBe('forbidden');
+    expect(evaluateCommand('del /f /s /q C:\\data').risk).toBe('forbidden');
   });
 
   it('Windows 危险命令被拦截', () => {

@@ -53,6 +53,16 @@ describe('Ollama 连接配置', () => {
     expect(settings.contextLength).toBe(DEFAULT_OLLAMA_CONNECTION.contextLength);
     expect(settings.maxOutputTokens).toBe(DEFAULT_OLLAMA_CONNECTION.maxOutputTokens);
     expect(settings.remoteAutoUnload).toBe(true);
+    expect(settings.anthropicAuthMode).toBe('x-api-key');
+  });
+
+  it('Anthropic 认证模式保存并归一化', () => {
+    expect(saveOllamaSettings({ anthropicAuthMode: 'bearer' }).anthropicAuthMode).toBe('bearer');
+    expect(saveOllamaSettings({ anthropicAuthMode: 'both' }).anthropicAuthMode).toBe('both');
+    expect(saveOllamaSettings({ anthropicAuthMode: 'invalid' as unknown as 'x-api-key' }).anthropicAuthMode).toBe(
+      'x-api-key',
+    );
+    expect(loadOllamaSettings().anthropicAuthMode).toBe('x-api-key');
   });
 
   it('最大输出 Token 保存并钳制到 256–131072', () => {

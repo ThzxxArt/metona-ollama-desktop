@@ -58,6 +58,51 @@ describe('ChatDB 桌面端仓储', () => {
     ]);
   });
 
+  it('saveSession 对已存在消息的内容/Token 统计变化执行 upsert', async () => {
+    db.getMessageIds.mockResolvedValueOnce(['s1_10_user_0']);
+    const repo = new ChatDB();
+    const original = { role: 'user' as const, content: 'old', timestamp: 10, eval_count: 1 };
+    await repo.saveSession(session({ messages: [original] }));
+    db.saveMessagesBatch.mockClear();
+
+    await repo.saveSession(
+      session({ messages: [{ ...original, content: 'edited', eval_count: 9, prompt_eval_count: 11 }] }),
+    );
+    expect(db.saveMessagesBatch).toHaveBeenCalledTimes(1);
+    const rows = db.saveMessagesBatch.mock.calls[0][0] as Array<Record<string, unknown>>;
+    expect(rows[0]).toMatchObject({ content: 'edited', eval_count: 9, prompt_eval_count: 11 });
+
+    // 内容和统计都没变时不再重复写库
+    db.saveMessagesBatch.mockClear();
+    await repo.saveSession(
+      session({ messages: [{ ...original, content: 'edited', eval_count: 9, prompt_eval_count: 11 }] }),
+    );
+    expect(db.saveMessagesBatch).not.toHaveBeenCalled();
+  });
+
+  it('saveSession 写入失败时不把消息记为已保存，下次重试', async () => {
+    db.getMessageIds.mockResolvedValueOnce([]);
+    db.saveMessagesBatch.mockResolvedValueOnce({ success: false });
+    const repo = new ChatDB();
+    const s = session({ messages: [{ role: 'user', content: 'hi', timestamp: 10 }] });
+    await repo.saveSession(s);
+    expect(db.saveMessagesBatch).toHaveBeenCalledTimes(1);
+
+    await repo.saveSession(s);
+    expect(db.saveMessagesBatch).toHaveBeenCalledTimes(2);
+  });
+
+  it('saveSession 删除失败后保留被裁剪 ID，下次继续删除', async () => {
+    db.getMessageIds.mockResolvedValueOnce(['old']);
+    db.deleteMessages.mockResolvedValueOnce({ success: false });
+    const repo = new ChatDB();
+    await repo.saveSession(session());
+    expect(db.deleteMessages).toHaveBeenCalledWith('s1', ['old']);
+    db.deleteMessages.mockClear();
+    await repo.saveSession(session());
+    expect(db.deleteMessages).toHaveBeenCalledWith('s1', ['old']);
+  });
+
   it('saveSession 删除被裁剪消息', async () => {
     db.getMessageIds.mockResolvedValueOnce(['s1_10_user_0', 'old']);
     const repo = new ChatDB();

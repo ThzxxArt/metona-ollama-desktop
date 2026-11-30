@@ -80,3 +80,39 @@ test('帮助面板不再出现 Plan Mode', async () => {
   expect(helpText.toLowerCase()).not.toContain('plan mode');
   expect(helpText).toContain('18');
 });
+
+test('设置面板包含命令超时与 Anthropic 认证方式', async () => {
+  await page.keyboard.press('Escape');
+  await page.click('#btnSettings');
+  await expect(page.locator('#inputCommandTimeout')).toHaveAttribute('type', 'number');
+  await expect(page.locator('#selectAnthropicAuthMode option')).toHaveCount(3);
+  await page.keyboard.press('Escape');
+});
+
+test('搜索栏可打开、输入与关闭', async () => {
+  await page.keyboard.press('Escape');
+  await page.click('#btnSearch');
+  await expect(page.locator('#searchBar')).toBeVisible();
+  await page.fill('#searchInput', 'Metona');
+  await expect(page.locator('#searchInput')).toHaveValue('Metona');
+  await page.click('#searchClose');
+  await expect(page.locator('#searchBar')).toBeHidden();
+  await expect(page.locator('#searchInput')).toHaveValue('');
+});
+
+test('历史记录模态框可打开并 Esc 关闭', async () => {
+  await page.keyboard.press('Escape');
+  await page.click('#btnHistory');
+  await expect(page.locator('#historyModal')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#historyModal')).toBeHidden();
+});
+
+test('主窗口最小尺寸保证三栏可用', async () => {
+  const size = await app.evaluate(({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows()[0];
+    return win.getMinimumSize();
+  });
+  expect(size[0]).toBeGreaterThanOrEqual(1024);
+  expect(size[1]).toBeGreaterThanOrEqual(700);
+});

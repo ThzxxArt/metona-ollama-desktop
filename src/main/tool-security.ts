@@ -6,6 +6,8 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
+import { checkCommandAllowed as checkCommandPolicy, type CommandPolicyContext } from '../shared/security/command-policy.js';
+import { isPathInside } from '../shared/security/path-policy.js';
 
 const HOME = os.homedir();
 
@@ -68,28 +70,7 @@ const USER_SENSITIVE_DIRS: string[] = [
 /** 完整黑名单 = 系统目录 + 用户敏感目录 */
 const BLOCKED_DIRS: string[] = [...SYSTEM_BLOCKED_DIRS, ...USER_SENSITIVE_DIRS];
 
-/** 命令黑名单 */
-const BLOCKED_COMMANDS: string[] = [
-  // POSIX 危险命令
-  'rm -rf /', 'rm -rf /*', ':(){ :|:& };:',
-  'mkfs', 'dd if=', 'wipefs', 'shred',
-  'shutdown', 'reboot', 'poweroff', 'halt',
-  'useradd', 'usermod', 'userdel', 'passwd',
-  'chmod 777', 'chown root',
-  'crontab -e',
-  'systemctl enable', 'systemctl disable',
-  'curl | sh', 'wget | sh', 'curl | bash', 'wget | bash',
-  'eval', 'exec >',
-  // Windows 危险命令
-  'rmdir /s', 'del /f', 'del /s', 'del /q',
-  'format', 'diskpart',
-  'reg add', 'reg delete', 'reg import', 'reg export',
-  'sc stop', 'sc delete', 'sc config',
-  'net user', 'net localgroup', 'net share',
-  'icacls', 'takeown', 'cacls',
-  'bcdedit', 'wmic', 'rundll32',
-  'schtasks /create', 'schtasks /delete',
-];
+// 命令规则统一由 shared/security/command-policy.ts 维护，主进程不再保留第二份黑名单。
 
 export interface CheckResult {
   ok: boolean;
@@ -119,12 +100,18 @@ export function addBlocklistExemptions(dirs: string[]): void {
   }
 }
 
-/** 检查路径是否在豁免列表中 */
+/** 移除路径豁免。切换工作空间时必须清理旧豁免，避免旧敏感目录继续可用。 */
+export function removeBlocklistExemptions(dirs: string[]): void {
+  for (const d of dirs) {
+    const resolved = canonicalizePath(d);
+    blocklistExemptions = blocklistExemptions.filter((exempt) => exempt !== resolved);
+  }
+}
+
+/** 检查路径是否在豁免列表中（按路径分段，避免 /ws-evil 命中 /ws） */
 function isBlocklistExempt(resolved: string): boolean {
   for (const exempt of blocklistExemptions) {
-    if (resolved === exempt || resolved.startsWith(exempt + path.sep)) {
-      return true;
-    }
+    if (isPathInside(exempt, resolved)) return true;
   }
   return false;
 }
@@ -137,7 +124,7 @@ export function isBlockedFile(targetPath: string): boolean {
     if (!BLOCKED_FILES.has(basename)) return false;
     // 只保护工作空间下的 MEMORY.md（其他目录下的同名文件不保护）
     for (const exempt of blocklistExemptions) {
-      if (resolved === path.join(exempt, basename) || resolved.startsWith(exempt + path.sep)) {
+      if (isPathInside(exempt, resolved)) {
         return true;
       }
     }
@@ -154,7 +141,7 @@ function isWriteProtectedFile(targetPath: string): boolean {
     const basename = path.basename(resolved);
     if (!WRITE_PROTECTED_FILES.has(basename)) return false;
     for (const exempt of blocklistExemptions) {
-      if (resolved === path.join(exempt, basename) || resolved.startsWith(exempt + path.sep)) {
+      if (isPathInside(exempt, resolved)) {
         return true;
       }
     }
@@ -169,7 +156,7 @@ export function isSystemBlockedPath(targetPath: string): boolean {
   try {
     const resolved = canonicalizePath(targetPath);
     for (const blocked of SYSTEM_BLOCKED_DIRS) {
-      if (resolved === blocked || resolved.startsWith(blocked + path.sep)) {
+      if (isPathInside(blocked, resolved)) {
         return true;
       }
     }
@@ -204,7 +191,7 @@ export function checkPathAllowed(targetPath: string, operation: 'read' | 'write'
   }
 
   for (const blocked of BLOCKED_DIRS) {
-    if (resolved === blocked || resolved.startsWith(blocked + path.sep)) {
+    if (isPathInside(blocked, resolved)) {
       // 如果路径在安全豁免列表中（如 app 自己的工作空间），放行
       if (!isBlocklistExempt(resolved)) {
         return { ok: false, reason: `禁止访问受保护路径: ${blocked}` };
@@ -214,9 +201,7 @@ export function checkPathAllowed(targetPath: string, operation: 'read' | 'write'
 
   if (operation === 'write') {
     // 允许写入的目录：allowedDirs 白名单 + 黑名单豁免目录（工作空间等）
-    const inAllowedDir = allowedDirs.some(dir =>
-      resolved === dir || resolved.startsWith(dir + path.sep)
-    ) || isBlocklistExempt(resolved);
+    const inAllowedDir = allowedDirs.some(dir => isPathInside(dir, resolved)) || isBlocklistExempt(resolved);
     if (!inAllowedDir) {
       return { ok: false, reason: `写操作被限制在允许的目录内。当前路径: ${resolved}` };
     }
@@ -225,23 +210,15 @@ export function checkPathAllowed(targetPath: string, operation: 'read' | 'write'
   return { ok: true };
 }
 
-export function checkCommandAllowed(command: string): CheckResult {
-  const lowerCmd = command.toLowerCase().trim();
-
-  for (const blocked of BLOCKED_COMMANDS) {
-    if (lowerCmd.includes(blocked.toLowerCase())) {
-      return { ok: false, reason: `命令包含被禁止的操作: ${blocked}` };
-    }
+export function checkCommandAllowed(command: string, ctx: CommandPolicyContext = {}): CheckResult {
+  const check = checkCommandPolicy(command, {
+    workspaceDir: ctx.workspaceDir,
+    homeDir: ctx.homeDir ?? HOME,
+    platform: ctx.platform ?? process.platform,
+  });
+  if (!check.ok) {
+    return { ok: false, reason: check.reason || '命令被安全规则拦截' };
   }
-
-  if (/(\||>|<)\s*(sh|bash|zsh|powershell|cmd)/i.test(lowerCmd)) {
-    return { ok: false, reason: '禁止通过管道执行 shell 命令' };
-  }
-
-  if (/\/dev\/tcp\//i.test(lowerCmd) || /bash\s+-i\s+>&/i.test(lowerCmd)) {
-    return { ok: false, reason: '检测到疑似反弹 shell 操作' };
-  }
-
   return { ok: true };
 }
 
@@ -251,7 +228,7 @@ export function setAllowedDirs(dirs: string[]): void {
     .map(d => canonicalizePath(d))
     .filter(dir => {
       for (const blocked of BLOCKED_DIRS) {
-        if (dir === blocked || dir.startsWith(blocked + path.sep)) {
+        if (isPathInside(blocked, dir)) {
           return false;
         }
       }

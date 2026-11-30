@@ -26,6 +26,9 @@ export const MAX_MAX_OUTPUT_TOKENS = 131072;
 export const DEFAULT_REQUEST_TIMEOUT_MS = 900_000;
 export const DEFAULT_UNLOAD_TIMEOUT_MS = 5_000;
 
+/** Anthropic 认证头模式：官方默认 x-api-key；Bearer 网关可单独切换。 */
+export type AnthropicAuthMode = 'x-api-key' | 'bearer' | 'both';
+
 export interface OllamaConnectionSettings {
   provider: LlmProvider;
   mode: OllamaMode;
@@ -33,6 +36,7 @@ export interface OllamaConnectionSettings {
   remoteUrl: string;
   openaiUrl: string;
   anthropicUrl: string;
+  anthropicAuthMode: AnthropicAuthMode;
   remoteKind: RemoteKind;
   contextLength: number;
   maxOutputTokens: number;
@@ -53,6 +57,7 @@ export const DEFAULT_OLLAMA_CONNECTION: OllamaConnectionSettings = {
   remoteUrl: REMOTE_CLOUD_URL,
   openaiUrl: OPENAI_DEFAULT_URL,
   anthropicUrl: ANTHROPIC_DEFAULT_URL,
+  anthropicAuthMode: 'x-api-key',
   remoteKind: 'cloud',
   contextLength: DEFAULT_CONTEXT_LENGTH,
   maxOutputTokens: DEFAULT_MAX_OUTPUT_TOKENS,
@@ -167,6 +172,9 @@ export interface OllamaBridgeAPI {
   setConfig: (patch: Partial<OllamaConnectionSettings>) => Promise<OllamaConnectionView>;
   setApiKey: (key: string, provider?: LlmProvider) => Promise<{ success: boolean; hasApiKey: boolean; error?: string }>;
   clearApiKey: (provider?: LlmProvider) => Promise<{ success: boolean; hasApiKey: boolean }>;
+  setSearxngKey: (key: string) => Promise<{ success: boolean; hasKey: boolean; error?: string }>;
+  clearSearxngKey: () => Promise<{ success: boolean; hasKey: boolean }>;
+  hasSearxngKey: () => Promise<boolean>;
   test: () => Promise<OllamaTestResult>;
   models: () => Promise<OllamaModelsResponse>;
   show: (model: string) => Promise<OllamaShowResponse>;

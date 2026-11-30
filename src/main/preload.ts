@@ -67,6 +67,9 @@ const ollama: OllamaBridgeAPI = {
     provider
       ? ipcRenderer.invoke('ollama:key:clear', provider)
       : ipcRenderer.invoke('ollama:key:clear'),
+  setSearxngKey: (key: string) => ipcRenderer.invoke('searxng:key:set', key),
+  clearSearxngKey: () => ipcRenderer.invoke('searxng:key:clear'),
+  hasSearxngKey: () => ipcRenderer.invoke('searxng:key:status'),
   test: (): Promise<OllamaTestResult> => ipcRenderer.invoke('ollama:test'),
   models: (): Promise<OllamaModelsResponse> => ipcRenderer.invoke('ollama:models'),
   show: (model: string): Promise<OllamaShowResponse> => ipcRenderer.invoke('ollama:show', model),
@@ -276,5 +279,6 @@ contextBridge.exposeInMainWorld('metonaDesktop', {
     read: () => ipcRenderer.invoke('memory:read'),
     write: (content: string, reason?: string) => ipcRenderer.invoke('memory:write', content, reason),
     init: () => ipcRenderer.invoke('memory:init'),
+    backup: () => ipcRenderer.invoke('memory:backup'),
   },
 });

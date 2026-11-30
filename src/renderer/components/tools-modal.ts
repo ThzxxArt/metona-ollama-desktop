@@ -14,6 +14,7 @@ import {
 import { showToast } from './toast.js';
 import { logInfo } from '../services/log-service.js';
 import type { ChatDB } from '../db/chat-db.js';
+import { openModal, closeModal } from './modal.js';
 
 let modalEl: HTMLElement;
 
@@ -108,9 +109,9 @@ export function openToolsModal(): void {
     globalSelect.value = globalMode;
     updateAllBadges(globalMode);
   }
-  modalEl.style.display = '';
+  openModal(modalEl);
 }
 
 export function closeToolsModal(): void {
-  modalEl.style.display = 'none';
+  closeModal(modalEl);
 }

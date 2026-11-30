@@ -6,6 +6,7 @@
 import { state, KEYS } from '../state/state.js';
 import type { ChatDB } from '../db/chat-db.js';
 import { logInfo, logSuccess } from '../services/log-service.js';
+import { openModal, closeModal } from './modal.js';
 
 /** 默认 SearXNG 配置 */
 const DEFAULTS = {
@@ -39,7 +40,6 @@ async function saveConfig(db: ChatDB): Promise<void> {
     { key: 'searxng_safesearch', value: searxngConfig.safesearch },
     { key: 'searxng_time_range', value: searxngConfig.time_range },
     { key: 'searxng_max_results', value: searxngConfig.max_results },
-    { key: 'searxng_auth_key', value: searxngConfig.auth_key },
     { key: 'searxng_auth_type', value: searxngConfig.auth_type },
     { key: 'searxng_format', value: searxngConfig.format },
     // 通用搜索设置（非 SearXNG 专属，主进程搜索时读取）
@@ -58,7 +58,16 @@ export async function loadSearxngConfig(db: ChatDB): Promise<void> {
   searxngConfig.safesearch = await db.getSetting('searxng_safesearch', DEFAULTS.safesearch);
   searxngConfig.time_range = await db.getSetting('searxng_time_range', DEFAULTS.time_range);
   searxngConfig.max_results = await db.getSetting('searxng_max_results', DEFAULTS.max_results);
-  searxngConfig.auth_key = await db.getSetting('searxng_auth_key', DEFAULTS.auth_key);
+  // 0.18.5：SearXNG Key 不再明文存 SQLite。旧值一次性迁移到 safeStorage 加密槽。
+  const legacyAuthKey = await db.getSetting('searxng_auth_key', '');
+  if (legacyAuthKey) {
+    const bridge = window.metonaDesktop?.ollama;
+    if (bridge?.setSearxngKey) {
+      await bridge.setSearxngKey(legacyAuthKey);
+      await db.saveSetting('searxng_auth_key', '');
+    }
+  }
+  searxngConfig.auth_key = '';
   searxngConfig.auth_type = await db.getSetting('searxng_auth_type', DEFAULTS.auth_type);
   searxngConfig.format = await db.getSetting('searxng_format', DEFAULTS.format);
   // 通用搜索设置
@@ -87,8 +96,14 @@ function syncFormFromConfig(): void {
   (document.querySelector('#searxngSafeSearch') as HTMLSelectElement).value = String(searxngConfig.safesearch);
   (document.querySelector('#searxngTimeRange') as HTMLSelectElement).value = searxngConfig.time_range || '';
   (document.querySelector('#searxngMaxResults') as HTMLInputElement).value = searxngConfig.max_results > 0 ? String(searxngConfig.max_results) : '';
-  (document.querySelector('#searxngAuthKey') as HTMLInputElement).value = searxngConfig.auth_key;
+  (document.querySelector('#searxngAuthKey') as HTMLInputElement).value = '';
   (document.querySelector('#searxngAuthType') as HTMLSelectElement).value = searxngConfig.auth_type;
+  const authKeyInput = document.querySelector('#searxngAuthKey') as HTMLInputElement;
+  void Promise.resolve(window.metonaDesktop?.ollama?.hasSearxngKey?.()).then((hasStoredKey) => {
+    authKeyInput.placeholder = hasStoredKey
+      ? '已加密保存；留空保持不变，输入新值覆盖'
+      : '可选：Bearer/Basic 认证 Key';
+  });
   (document.querySelector('#searxngFormat') as HTMLSelectElement).value = searxngConfig.format;
   (document.querySelector('#searxngFetchCount') as HTMLInputElement).value = searxngConfig.fetch_count > 0 ? String(searxngConfig.fetch_count) : '';
   (document.querySelector('#searxngFetchMode') as HTMLSelectElement).value = searxngConfig.fetch_mode;
@@ -123,15 +138,15 @@ export function initSearxngModal(): void {
     const db = state.get<ChatDB | null>(KEYS.DB);
     if (db) await loadSearxngConfig(db);
     syncFormFromConfig();
-    modalEl.style.display = '';
+    openModal(modalEl);
   });
 
   // ── 关闭模态框 ──
   document.querySelector('#btnCloseSearxng')!.addEventListener('click', () => {
-    modalEl.style.display = 'none';
+    closeSearxngModal();
   });
   modalEl.addEventListener('click', (e) => {
-    if (e.target === modalEl) modalEl.style.display = 'none';
+    if (e.target === modalEl) closeSearxngModal();
   });
 
   // ── 启用/禁用开关 ──
@@ -169,14 +184,33 @@ export function initSearxngModal(): void {
     searxngConfig.safesearch = parseInt((document.querySelector('#searxngSafeSearch') as HTMLSelectElement).value);
     searxngConfig.time_range = (document.querySelector('#searxngTimeRange') as HTMLSelectElement).value;
     searxngConfig.max_results = parseInt((document.querySelector('#searxngMaxResults') as HTMLInputElement).value) || 0;
-    searxngConfig.auth_key = (document.querySelector('#searxngAuthKey') as HTMLInputElement).value.trim();
+    const typedAuthKey = (document.querySelector('#searxngAuthKey') as HTMLInputElement).value.trim();
+    searxngConfig.auth_key = '';
     searxngConfig.auth_type = (document.querySelector('#searxngAuthType') as HTMLSelectElement).value as 'bearer' | 'basic';
     searxngConfig.format = (document.querySelector('#searxngFormat') as HTMLSelectElement).value;
     searxngConfig.fetch_count = parseInt((document.querySelector('#searxngFetchCount') as HTMLInputElement).value) || 0;
     searxngConfig.fetch_mode = (document.querySelector('#searxngFetchMode') as HTMLSelectElement).value as 'sequential' | 'random';
+    if (typedAuthKey) {
+      const result = await window.metonaDesktop?.ollama?.setSearxngKey?.(typedAuthKey);
+      if (result && !result.success) {
+        const { showToast } = await import('./toast.js');
+        showToast(result.error || 'SearXNG Key 保存失败', 'error');
+        return;
+      }
+      (document.querySelector('#searxngAuthKey') as HTMLInputElement).value = '';
+      (document.querySelector('#searxngAuthKey') as HTMLInputElement).placeholder = '已加密保存；留空保持不变，输入新值覆盖';
+    }
     const db = state.get<ChatDB | null>(KEYS.DB);
     if (db) await saveConfig(db);
     updateEnabledUI(searxngConfig.enabled);
+  });
+
+  document.querySelector('#btnClearSearxngKey')?.addEventListener('click', async () => {
+    await window.metonaDesktop?.ollama?.clearSearxngKey?.();
+    (document.querySelector('#searxngAuthKey') as HTMLInputElement).value = '';
+    (document.querySelector('#searxngAuthKey') as HTMLInputElement).placeholder = '可选：Bearer/Basic 认证 Key';
+    const { showToast } = await import('./toast.js');
+    showToast('SearXNG Key 已清除', 'success');
   });
 
   initialized = true;
@@ -184,5 +218,5 @@ export function initSearxngModal(): void {
 
 /** 外部调用关闭模态框（ESC 键等） */
 export function closeSearxngModal(): void {
-  if (modalEl) modalEl.style.display = 'none';
+  if (modalEl) closeModal(modalEl);
 }

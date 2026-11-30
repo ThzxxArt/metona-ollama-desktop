@@ -9,6 +9,7 @@ import { logError } from '../services/log-service.js';
 import { getEffectiveNumCtx, getModelContextLength } from './model-bar.js';
 import { estimateTokens } from '../services/context-manager.js';
 import type { ChatSession, ChatMessage } from '../types.js';
+import { openModal, closeModal } from './modal.js';
 
 let dashboardModalEl: HTMLElement;
 let refreshTimer: ReturnType<typeof setInterval> | null = null;
@@ -42,7 +43,7 @@ interface AllSessionsTokenStats {
 /** 打开仪表盘 */
 export function openTokenDashboard(): void {
   if (!dashboardModalEl) return;
-  dashboardModalEl.style.display = '';
+  openModal(dashboardModalEl);
   renderDashboard();
   startAutoRefresh();
 }
@@ -50,7 +51,7 @@ export function openTokenDashboard(): void {
 /** 关闭仪表盘 */
 export function closeTokenDashboard(): void {
   if (!dashboardModalEl) return;
-  dashboardModalEl.style.display = 'none';
+  closeModal(dashboardModalEl);
   stopAutoRefresh();
 }
 

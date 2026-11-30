@@ -16,7 +16,9 @@ import {
 import { showToast } from './toast.js';
 import { showConfirm } from './prompt-modal.js';
 import { OllamaAPI } from '../api/ollama.js';
+import type { AnthropicAuthMode } from '../../shared/contracts/ollama.js';
 import { ChatDB } from '../db/chat-db.js';
+import { openModal, closeModal } from './modal.js';
 
 let settingsModalEl: HTMLElement;
 
@@ -67,6 +69,7 @@ export function initSettingsModal(): void {
   const inputHttpTimeout = document.querySelector('#inputHttpTimeout') as HTMLInputElement;
   const inputStreamTimeout = document.querySelector('#inputStreamTimeout') as HTMLInputElement;
   const inputMCPTimeout = document.querySelector('#inputMCPTimeout') as HTMLInputElement;
+  const inputCommandTimeout = document.querySelector('#inputCommandTimeout') as HTMLInputElement | null;
 
   // 辅助：解析输入值，空→-1(默认)，数字→该值(含0=禁用)
   const parseSec = (val: string): number => (val !== '' ? parseInt(val) : -1);
@@ -107,6 +110,33 @@ export function initSettingsModal(): void {
   inputHttpTimeout.addEventListener('input', saveHttpTimeout);
   inputStreamTimeout.addEventListener('input', saveStreamTimeout);
   inputMCPTimeout.addEventListener('input', saveMCPTimeout);
+
+  // 命令执行工具级超时：留空/0 = 不设，由 Agent 看门狗兜底。
+  const saveCommandTimeout = debounce(async () => {
+    if (!inputCommandTimeout) return;
+    const db = state.get<ChatDB | null>(KEYS.DB);
+    const raw = inputCommandTimeout.value.trim();
+    const sec = raw === '' ? 0 : Math.max(0, parseInt(raw) || 0);
+    state.set('commandTimeout', sec * 1000);
+    if (db) await db.saveSetting('commandTimeout', sec);
+    logSetting('命令超时', sec > 0 ? `${sec}s` : '不设工具级超时');
+  }, 500);
+  inputCommandTimeout?.addEventListener('input', saveCommandTimeout);
+
+  // Anthropic 认证头模式：仅 Anthropic 提供商时显示。
+  const providerSelectEl = document.querySelector('#selectLlmProvider') as HTMLSelectElement | null;
+  const anthropicAuthSelect = document.querySelector('#selectAnthropicAuthMode') as HTMLSelectElement | null;
+  providerSelectEl?.addEventListener('change', () => syncAnthropicAuthVisibility());
+  anthropicAuthSelect?.addEventListener('change', async () => {
+    const bridge = window.metonaDesktop;
+    const mode = anthropicAuthSelect.value as AnthropicAuthMode;
+    try {
+      await bridge?.ollama?.setConfig({ anthropicAuthMode: mode });
+      logSetting('Anthropic 认证', mode);
+    } catch (err) {
+      logError('保存 Anthropic 认证方式失败', (err as Error).message);
+    }
+  });
 
   // ── v5.0 MCP 服务器管理 ──
   async function renderMCPServerList(): Promise<void> {
@@ -397,10 +427,35 @@ export function initSettingsModal(): void {
   });
 }
 
+/** 仅 Anthropic 提供商显示认证头模式选择 */
+function syncAnthropicAuthVisibility(providerOverride?: string): void {
+  const row = document.querySelector('#anthropicAuthRow') as HTMLElement | null;
+  const provider =
+    providerOverride ?? (document.querySelector('#selectLlmProvider') as HTMLSelectElement | null)?.value;
+  if (row) row.style.display = provider === 'anthropic' ? '' : 'none';
+}
+
+/** 从主进程配置回填 Anthropic 认证头模式 */
+async function loadAnthropicAuthMode(): Promise<void> {
+  const select = document.querySelector('#selectAnthropicAuthMode') as HTMLSelectElement | null;
+  if (!select) return;
+  let provider: string | undefined;
+  try {
+    const config = await window.metonaDesktop?.ollama?.getConfig();
+    if (config?.anthropicAuthMode) {
+      select.value = config.anthropicAuthMode;
+    }
+    provider = config?.provider;
+  } catch {
+    /* 配置暂不可用时保留默认值 */
+  }
+  syncAnthropicAuthVisibility(provider);
+}
+
 export function openSettingsModal(): void {
-  settingsModalEl.style.display = '';
+  openModal(settingsModalEl);
   const bridge = window.metonaDesktop;
-  void refreshConnectionSettingsUI();
+  void refreshConnectionSettingsUI().then(() => loadAnthropicAuthMode());
   updateConnectionInfo();
   updateRunningModels();
   loadTimeoutSettings();
@@ -446,7 +501,7 @@ async function loadWatchdogSetting(): Promise<void> {
 }
 
 export function closeSettingsModal(): void {
-  settingsModalEl.style.display = 'none';
+  closeModal(settingsModalEl);
 }
 
 /** 加载主题设置到下拉框 */
@@ -464,12 +519,15 @@ async function loadTimeoutSettings(): Promise<void> {
   const httpTimeout = await db.getSetting<number>('httpTimeout', -1);
   const streamTimeout = await db.getSetting<number>('streamTimeout', -1);
   const mcpTimeout = await db.getSetting<number>('mcpTimeout', -1);
+  const commandTimeout = await db.getSetting<number>('commandTimeout', 0);
 
   const inputHttp = document.querySelector('#inputHttpTimeout') as HTMLInputElement;
   const inputStream = document.querySelector('#inputStreamTimeout') as HTMLInputElement;
   const inputMCP = document.querySelector('#inputMCPTimeout') as HTMLInputElement;
+  const inputCommand = document.querySelector('#inputCommandTimeout') as HTMLInputElement | null;
 
   if (inputHttp) inputHttp.value = httpTimeout >= 0 ? String(httpTimeout) : '';
   if (inputStream) inputStream.value = streamTimeout >= 0 ? String(streamTimeout) : '';
   if (inputMCP) inputMCP.value = mcpTimeout >= 0 ? String(mcpTimeout) : '';
+  if (inputCommand) inputCommand.value = commandTimeout > 0 ? String(commandTimeout) : '';
 }

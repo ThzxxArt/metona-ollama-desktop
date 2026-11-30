@@ -20,7 +20,7 @@ import { S, transition } from '../state.js';
 
 export async function handleCompressing(ctx: LoopContext, api: OllamaAPI, model: string): Promise<void> {
   const numCtx = getEffectiveNumCtx();
-  if (isAborted()) {
+  if (isAborted(ctx.runId)) {
     transition(ctx, S.REFLECTING);
     return;
   }

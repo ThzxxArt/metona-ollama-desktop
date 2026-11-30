@@ -9,6 +9,7 @@ import type { ToolCall } from '../types.js';
 import { getToolIcon, formatToolName } from '../services/tool-registry.js';
 import { logDebug, logInfo } from '../services/log-service.js';
 import { escapeHtml } from '../utils/utils.js';
+import { openModal, closeModal } from './modal.js';
 
 let modalEl: HTMLElement | null = null;
 let confirmBtn: HTMLButtonElement | null = null;
@@ -112,7 +113,7 @@ function showNext(): void {
       `<div class="tool-confirm-row" style="margin-top:8px;color:var(--text-muted);font-size:12px;">队列中还有 ${confirmQueue.length} 个待确认</div>`);
   }
 
-  modalEl!.style.display = '';
+  openModal(modalEl!, null, { onClose: () => cancelCurrent() });
 
   const onConfirm = (e: Event) => {
     e.stopPropagation();
@@ -131,7 +132,7 @@ function showNext(): void {
   const cleanup = () => {
     confirmBtn?.removeEventListener('click', onConfirm);
     cancelBtn?.removeEventListener('click', onCancel);
-    if (modalEl) modalEl.style.display = 'none';
+    if (modalEl) closeModal(modalEl);
   };
 
   confirmBtn.addEventListener('click', onConfirm);

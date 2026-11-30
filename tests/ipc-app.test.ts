@@ -14,6 +14,7 @@ const hoisted = vi.hoisted(() => ({
   checkPath: vi.fn(() => ({ ok: true })),
   maximized: false,
   send: vi.fn(),
+  openOptions: null as Record<string, unknown> | null,
 }));
 
 vi.mock('electron', () => ({
@@ -24,7 +25,10 @@ vi.mock('electron', () => ({
     isPackaged: false,
   },
   dialog: {
-    showOpenDialog: async () => hoisted.dialogResult,
+    showOpenDialog: async (_win: unknown, options: Record<string, unknown>) => {
+      hoisted.openOptions = options;
+      return hoisted.dialogResult;
+    },
     showSaveDialog: async () => hoisted.saveResult,
   },
   shell: { openExternal: vi.fn() },
@@ -49,7 +53,7 @@ vi.mock('../src/main/window-state.js', () => ({
 vi.mock('../src/main/utils.js', () => ({ showNotification: hoisted.notify }));
 vi.mock('../src/main/tool-security.js', () => ({ checkPathAllowed: hoisted.checkPath }));
 
-import { registerAppIPC } from '../src/main/ipc/app.js';
+import { registerAppIPC, resetWriteApprovals } from '../src/main/ipc/app.js';
 import { sendLog } from '../src/main/ipc/shared.js';
 
 const event = {
@@ -80,6 +84,7 @@ beforeEach(() => {
   hoisted.ons.clear();
   hoisted.dialogResult = { canceled: false, filePaths: ['/tmp/a'] };
   hoisted.saveResult = { canceled: false, filePath: '/tmp/a' };
+  resetWriteApprovals();
   registerAppIPC();
 });
 
@@ -104,6 +109,11 @@ describe('IPC app / dialog / fs', () => {
     await expect(invoke('dialog:openFile', { properties: ['openFile'] })).resolves.toEqual(['/tmp/a']);
   });
 
+  it('openFile 完整传递 openDirectory 等 properties', async () => {
+    await invoke('dialog:openFile', { properties: ['openDirectory', 'showHiddenFiles'], multiple: false });
+    expect(hoisted.openOptions?.properties).toEqual(['openDirectory', 'showHiddenFiles']);
+  });
+
   it('openFile 拒绝非法 filters', async () => {
     await expect(invoke('dialog:openFile', { filters: [{ name: '', extensions: [] }] })).rejects.toThrow(
       '参数校验失败',
@@ -115,6 +125,22 @@ describe('IPC app / dialog / fs', () => {
     await expect(invoke('dialog:saveFile')).resolves.toBe('/tmp/a');
     hoisted.saveResult = { canceled: true };
     await expect(invoke('dialog:saveFile')).resolves.toBeNull();
+  });
+
+  it('saveFile 授权路径可写，未授权后回落到白名单', async () => {
+    const outside = path.join(tmpDir, 'outside');
+    fs.mkdirSync(outside, { recursive: true });
+    const target = path.join(outside, 'export.metona');
+    hoisted.saveResult = { canceled: false, filePath: target };
+    const returned = await invoke('dialog:saveFile', { defaultPath: 'export.metona' });
+    expect(returned).toBe(target);
+
+    await expect(invoke('fs:writeFile', target, 'first')).resolves.toEqual({ success: true });
+    expect(fs.readFileSync(target, 'utf-8')).toBe('first');
+
+    // 一次性授权已消费，后续写入必须重新通过白名单。
+    hoisted.checkPath.mockReturnValueOnce({ ok: false, reason: 'blocked' });
+    await expect(invoke('fs:writeFile', target, 'second')).resolves.toEqual({ success: false, error: 'blocked' });
   });
 
   it('openDirectory 返回路径', async () => {
@@ -226,6 +252,19 @@ describe('IPC app / dialog / fs', () => {
       }),
     );
     await expect(invoke('app:checkUpdate')).resolves.toMatchObject({ hasUpdate: false, error: 'offline' });
+  });
+
+  it('checkUpdate 正确处理预发布版本', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: true, json: async () => ({ tag_name: 'v0.18.1-beta.1' }) })),
+    );
+    await expect(invoke('app:checkUpdate')).resolves.toMatchObject({ hasUpdate: true, latest: '0.18.1-beta.1' });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: true, json: async () => ({ tag_name: 'v0.18.0-beta.9' }) })),
+    );
+    await expect(invoke('app:checkUpdate')).resolves.toMatchObject({ hasUpdate: false });
   });
 
   it('readResource 读取内置资源并拒绝路径穿越', async () => {

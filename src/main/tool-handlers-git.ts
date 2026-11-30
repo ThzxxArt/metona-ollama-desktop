@@ -35,7 +35,7 @@ function guardGitUrl(value: string | undefined, name: string): string | null {
   return null;
 }
 
-export async function handleGit(params: { action: string; path?: string; files?: string[]; message?: string; branch?: string; remote?: string; remote_url?: string; count?: number; all?: boolean; staged?: boolean; new_branch?: boolean; delete_branch?: boolean; force?: boolean; url?: string; tag_name?: string; stash_sub?: string }): Promise<ToolResult> {
+export async function handleGit(params: { action: string; path?: string; destination?: string; files?: string[]; message?: string; branch?: string; remote?: string; remote_url?: string; count?: number; all?: boolean; staged?: boolean; new_branch?: boolean; delete_branch?: boolean; force?: boolean; url?: string; tag_name?: string; stash_sub?: string }): Promise<ToolResult> {
   try {
     const cwd = params.path ? path.resolve(params.path) : getWorkspaceDir();
 
@@ -251,7 +251,8 @@ export async function handleGit(params: { action: string; path?: string; files?:
 
       case 'clone': {
         if (!params.url) return { success: false, error: '请提供仓库 URL' };
-        const destDir = params.path ? path.resolve(params.path) : getWorkspaceDir();
+        const destInput = params.destination || params.path || getWorkspaceDir();
+        const destDir = resolvePath(destInput);
         const cloneDirCheck = checkPathAllowed(destDir, 'write');
         if (!cloneDirCheck.ok) return { success: false, error: cloneDirCheck.reason };
         const r = await runGit(['clone', params.url, destDir], 120_000); // 120s 超时（clone 可能较大）

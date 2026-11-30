@@ -28,6 +28,10 @@ const hoisted = vi.hoisted(() => ({
   readFileBase64: vi.fn(async () => ({ success: true, content: Buffer.from('x').toString('base64') })),
   saveFile: vi.fn(async () => '/tmp/backup.metona'),
   openFile: vi.fn(async () => ['/tmp/backup.metona']),
+  memoryRead: vi.fn(async () => ({ success: true, content: '' })),
+  memoryWrite: vi.fn(async () => ({ success: true })),
+  memoryBackup: vi.fn(async () => ({ success: true, existed: true, path: '/ws/MEMORY.md.bak-1' })),
+  saveSettingsBatch: vi.fn(async () => ({ success: true })),
 }));
 
 vi.mock('../src/renderer/components/header.js', () => ({
@@ -94,8 +98,14 @@ const bridge = {
   fs: { writeFile: hoisted.writeFile, readFileBase64: hoisted.readFileBase64 },
   db: {
     getAllSessions: async () => [{ id: 's1', title: 't', model: 'm', messages: [], createdAt: 1, updatedAt: 2 }],
-    getSetting: async (_k: string, d: unknown) => d,
+    getSetting: vi.fn(async (_k: string, d: unknown) => d),
+    saveSettingsBatch: hoisted.saveSettingsBatch,
     importSessions: vi.fn(async () => ({ imported: 1, skipped: 0 })),
+  },
+  memoryAccess: {
+    read: hoisted.memoryRead,
+    write: hoisted.memoryWrite,
+    backup: hoisted.memoryBackup,
   },
 };
 
@@ -130,6 +140,10 @@ beforeEach(() => {
   bridge.db.getAllSessions = async () => [
     { id: 's1', title: 't', model: 'm', messages: [], createdAt: 1, updatedAt: 2 },
   ];
+  bridge.db.getSetting.mockImplementation(async (_k: string, d: unknown) => d);
+  hoisted.memoryRead.mockResolvedValue({ success: true, content: '' });
+  hoisted.memoryWrite.mockResolvedValue({ success: true });
+  hoisted.memoryBackup.mockResolvedValue({ success: true, existed: true, path: '/ws/MEMORY.md.bak-1' });
   (window as unknown as { metonaDesktop: unknown }).metonaDesktop = bridge;
   state.set(KEYS.API, {
     refreshConfig: vi.fn(async () => {}),
@@ -455,5 +469,65 @@ describe('设置数据功能', () => {
     expect(el<HTMLSelectElement>('selectSubAgentModel').options.length).toBeGreaterThan(1);
     await populateEmbeddingModels();
     expect(el<HTMLSelectElement>('selectMemoryEmbeddingModel').options.length).toBeGreaterThan(1);
+  });
+
+  it('导出 v4 payload：设置 allowlist、MEMORY 与 manifest', async () => {
+    bridge.db.getSetting.mockImplementation(async (key: string, defaultValue: unknown) => {
+      if (key === 'maxTurns') return 42;
+      if (key === 'searxng_auth_key') return 'SECRET';
+      return defaultValue;
+    });
+    hoisted.memoryRead.mockResolvedValueOnce({ success: true, content: '# METONA MEMORY\n' });
+    hoisted.prompt.mockResolvedValueOnce('pw');
+    await exportAllSessions();
+    const payload = hoisted.encrypt.mock.calls.at(-1)?.[0] as Record<string, unknown>;
+    expect(payload).toMatchObject({ backupVersion: 4, version: 3 });
+    expect(payload['settings']).toEqual([{ key: 'maxTurns', value: 42 }]);
+    expect(payload['memory']).toBe('# METONA MEMORY\n');
+    expect((payload['manifest'] as { includes: string[] }).includes).toEqual(
+      expect.arrayContaining(['sessions', 'settings', 'memory']),
+    );
+    expect(JSON.stringify(payload['settings'])).not.toContain('searxng_auth_key');
+    expect(JSON.stringify(payload['settings'])).not.toContain('SECRET');
+  });
+
+  it('导入 v4 设置需确认，MEMORY 先备份再写入', async () => {
+    hoisted.decrypt.mockResolvedValueOnce({
+      backupVersion: 4,
+      sessions: [{ id: 's1', title: 't', model: 'm', messages: [], createdAt: 1, updatedAt: 2 }],
+      settings: [
+        { key: 'maxTurns', value: 20 },
+        { key: 'searxng_auth_key', value: 'SECRET' },
+      ],
+      memory: '# METONA MEMORY\n',
+      theme: 'dark',
+    });
+    await importSessions('/tmp/backup.metona');
+    expect(hoisted.confirm).toHaveBeenCalledWith(expect.stringContaining('1 项设置'), '导入设置');
+    expect(hoisted.saveSettingsBatch).toHaveBeenCalledWith([{ key: 'maxTurns', value: 20 }]);
+    expect(hoisted.memoryBackup).toHaveBeenCalled();
+    expect(hoisted.memoryWrite).toHaveBeenCalledWith('# METONA MEMORY\n', '备份恢复');
+    expect(localStorage.getItem('metona-theme')).toBe('dark');
+  });
+
+  it('导入超大 MEMORY 时跳过写入并提示', async () => {
+    hoisted.decrypt.mockResolvedValueOnce({
+      sessions: [],
+      memory: 'x'.repeat(5 * 1024 * 1024 + 1),
+    });
+    await importSessions('/tmp/backup.metona');
+    expect(hoisted.memoryWrite).not.toHaveBeenCalled();
+    expect(hoisted.toast).toHaveBeenCalledWith(expect.stringContaining('超过'), 'warning', 4000);
+  });
+
+  it('导入时 MEMORY 备份失败不覆盖现有文件', async () => {
+    hoisted.decrypt.mockResolvedValueOnce({
+      sessions: [],
+      memory: '# METONA MEMORY\n',
+    });
+    hoisted.memoryBackup.mockResolvedValueOnce({ success: false, error: 'EACCES' });
+    await importSessions('/tmp/backup.metona');
+    expect(hoisted.memoryWrite).not.toHaveBeenCalled();
+    expect(hoisted.toast).toHaveBeenCalledWith(expect.stringContaining('MEMORY.md 恢复失败'), 'warning', 4000);
   });
 });

@@ -1,15 +1,16 @@
 /**
- * Metona Ollama Desktop - SQLite 数据库层（0.18.0）
+ * Metona Ollama Desktop - SQLite 数据库层（0.18.5）
  *
  * 使用 Node 24 内置 node:sqlite（同步 API + WAL）。
- * 破坏性策略：不读取 v0.17.2 数据库；首次启动删除旧 metona.db 并创建全新库。
- * 通过 sidecar 标记文件区分 0.18 新库，避免后续启动误删。
+ * 打开前由 migrations.ts 做版本兼容：旧库/未来版本库/损坏库先完整备份再新建，
+ * 0.18.5 保持 user_version = 180，不修改 schema。
  */
 
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import * as fs from 'fs';
 import * as path from 'path';
 import { app } from 'electron';
+import { CURRENT_SCHEMA_VERSION, ensureSchemaCompatible } from './migrations.js';
 
 // ─── 数据库实例 ───
 
@@ -179,78 +180,20 @@ const SCHEMA_SQL = `
   CREATE INDEX IF NOT EXISTS idx_memory_embeddings_model ON memory_embeddings(model);
 `;
 
-/** 读取已有数据库的 user_version；无法读取时返回 null */
-function readDatabaseUserVersion(databasePath: string): number | null {
-  let probe: DatabaseSync | null = null;
-  try {
-    probe = new DatabaseSync(databasePath, { readOnly: true });
-    const row = probe.prepare('PRAGMA user_version').get() as { user_version?: number } | undefined;
-    return Number(row?.user_version ?? 0);
-  } catch {
-    return null;
-  } finally {
-    try {
-      probe?.close();
-    } catch {
-      /* ignore */
-    }
-  }
+/** 补齐旧 0.18 库缺失的列（不是 0.17 迁移） */
+function ensureColumns(database: DatabaseSync): void {
+  ensureColumn(database, 'messages', 'prompt_eval_cached_count', 'INTEGER');
 }
 
-/** 删除 v0.17.2 旧库文件（不读取、不解析、不转换） */
-function removeLegacyDatabaseIfNeeded(markerPath: string, databasePath: string): void {
-  // marker 只能作为辅助信息，不能作为“跳过校验”的依据。用户可能手动恢复旧库，
-  // 或旧版本留下了同名 marker；只要数据库存在，就必须用 user_version 判断：
-  // - 180：确认是 0.18 新库，marker 缺失时补写并保留
-  // - 其他：旧库，删除 db/wal/shm
-  // - 无法读取：重命名为 .corrupt-* 备份，避免不可恢复的数据丢失
-  if (!fs.existsSync(databasePath)) return;
-
-  const version = readDatabaseUserVersion(databasePath);
-  if (version === 180) {
-    if (!fs.existsSync(markerPath)) {
-      try {
-        fs.writeFileSync(markerPath, `schema=180\nrecovered=${new Date().toISOString()}\n`);
-      } catch {
-        /* marker 写失败不影响本次运行；下次仍会通过 user_version 识别 */
-      }
-    }
-    return;
-  }
-
-  if (version === null) {
-    const backupPath = `${databasePath}.corrupt-${Date.now()}`;
-    try {
-      fs.renameSync(databasePath, backupPath);
-      for (const suffix of ['-wal', '-shm']) {
-        if (fs.existsSync(`${databasePath}${suffix}`)) {
-          fs.renameSync(`${databasePath}${suffix}`, `${backupPath}${suffix}`);
-        }
-      }
-      console.warn(`[db] 无法识别现有数据库，已备份到 ${backupPath}，0.18.0 将创建全新数据库`);
-      return;
-    } catch (err) {
-      throw new Error(`无法处理旧数据库 ${databasePath}: ${(err as Error).message}`);
-    }
-  }
-
-  const candidates = [databasePath, `${databasePath}-wal`, `${databasePath}-shm`];
-  let removed = false;
-  for (const file of candidates) {
-    try {
-      if (fs.existsSync(file)) {
-        fs.unlinkSync(file);
-        removed = true;
-      }
-    } catch (err) {
-      // 删除失败则让后续 open 抛错，避免误读旧库
-      throw new Error(`无法删除旧数据库 ${file}: ${(err as Error).message}`);
-    }
-  }
-  if (removed) {
-    // 豁免：数据库初始化发生在日志面板就绪前，只能输出到主进程 stderr
-    console.log('[db] 已删除旧版数据库文件，0.18.0 将创建全新数据库');
-  }
+/** 补齐索引；旧库表可能已存在但缺少索引 */
+function ensureIndexes(database: DatabaseSync): void {
+  database.exec(`
+    CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_tool_calls_session ON tool_calls(session_id, tool_name);
+    CREATE INDEX IF NOT EXISTS idx_traces_session ON traces(session_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_tool_audit_session ON tool_audit(session_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_memory_embeddings_model ON memory_embeddings(model);
+  `);
 }
 
 /** 初始化数据库（同步） */
@@ -261,19 +204,23 @@ export async function initDatabase(): Promise<DatabaseSync> {
   const markerPath = path.join(userData, SCHEMA_MARKER);
   dbPath = path.join(userData, DB_FILENAME);
 
-  removeLegacyDatabaseIfNeeded(markerPath, dbPath);
+  const compatibility = ensureSchemaCompatible(dbPath, markerPath);
+  if (compatibility.warning) {
+    // 数据库初始化发生在日志面板就绪前，只能输出到主进程 stderr
+    console.warn(`[db] ${compatibility.warning}`);
+  }
 
   db = new DatabaseSync(dbPath);
   db.exec('PRAGMA journal_mode = WAL');
   db.exec('PRAGMA foreign_keys = ON');
   db.exec('PRAGMA busy_timeout = 5000');
   db.exec(SCHEMA_SQL);
-  // 0.18.0 开发期新增列：旧 0.18 库没有该列时补齐（不是 0.17 迁移）。
-  ensureColumn(db, 'messages', 'prompt_eval_cached_count', 'INTEGER');
-  db.exec('PRAGMA user_version = 180');
+  ensureColumns(db);
+  ensureIndexes(db);
+  db.exec(`PRAGMA user_version = ${CURRENT_SCHEMA_VERSION}`);
 
   try {
-    fs.writeFileSync(markerPath, `schema=180\ncreated=${new Date().toISOString()}\n`);
+    fs.writeFileSync(markerPath, `schema=${CURRENT_SCHEMA_VERSION}\ncreated=${new Date().toISOString()}\n`);
   } catch {
     /* 标记写入失败不影响当前运行 */
   }
@@ -511,14 +458,19 @@ export function deleteMessages(sessionId: string, ids: string[]): number {
   if (validIds.length === 0) return 0;
   const d = getDb();
   const CHUNK = 500;
+  let deleted = 0;
   runTransaction(d, () => {
     for (let i = 0; i < validIds.length; i += CHUNK) {
       const chunk = validIds.slice(i, i + CHUNK);
       const placeholders = chunk.map(() => '?').join(',');
-      runExec(d, `DELETE FROM messages WHERE session_id = ? AND id IN (${placeholders})`, [sessionId, ...chunk]);
+      const result = d
+        .prepare(`DELETE FROM messages WHERE session_id = ? AND id IN (${placeholders})`)
+        .run(sessionId, ...chunk);
+      deleted += Number(result.changes);
     }
   });
-  return validIds.length;
+  // 返回实际删除行数，而不是请求中的 ID 数（重复/不存在 ID 不计入）
+  return deleted;
 }
 
 // ─── Settings CRUD ───

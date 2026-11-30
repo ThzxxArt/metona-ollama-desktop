@@ -57,7 +57,7 @@ export async function handleInit(
   const workspaceDir = getWorkspaceDirPath();
 
   await loadCustomFiles(workspaceDir || '', systemPromptParts);
-  if (isAborted()) throw new DOMException('Aborted', 'AbortError');
+  if (isAborted(ctx.runId)) throw new DOMException('Aborted', 'AbortError');
 
   if (userContent) {
     try {
@@ -66,7 +66,7 @@ export async function handleInit(
     } catch {
       /* 记忆搜索失败不影响主流程 */
     }
-    if (isAborted()) throw new DOMException('Aborted', 'AbortError');
+    if (isAborted(ctx.runId)) throw new DOMException('Aborted', 'AbortError');
   }
 
   try {

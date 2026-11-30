@@ -1,5 +1,10 @@
 /**
  * THINKING 状态：Ollama 流式调用、超时、重试、token 统计。
+ *
+ * 0.18.5 根治点：
+ * - 重试退避统一走 request-supervisor，用户停止会立即中止退避与下一次请求。
+ * - 每次 attempt 使用独立 controller，并与当前 run 的 userSignal 联动。
+ * - 已经输出内容后不再静默丢弃；中止/失败时保留最佳 partial。
  */
 
 import type { OllamaStreamChunk, LoopContext } from '../../types.js';
@@ -16,11 +21,21 @@ import {
   resetStreamProgress,
 } from '../log-service.js';
 import { compressWithLLM, estimateTokens, recordActualTokens, recordBudgetUsage } from '../context-manager.js';
+import { getActiveRun } from './run-context.js';
 import { registerAbortController } from './runtime.js';
-import { S, transition, API_MAX_RETRIES, getFilteredTools } from './state.js';
+import { LLM_RETRY_POLICY, createAbortError, isAbortError, runWithRetry } from './request-supervisor.js';
+import { S, transition, getFilteredTools } from './state.js';
 import { makeStats } from './stats.js';
 import { getThinkLevel } from './prompt.js';
 import type { AgentCallbacks } from './types.js';
+
+const MAX_EMERGENCY_COMPRESS = 2;
+
+function isNonRetryableStreamError(message: string): boolean {
+  return /invalid[_ ]?api[_ ]?key|unauthorized|forbidden|401|403|model.*not.*found|模型不存在|authentication/i.test(
+    message,
+  );
+}
 
 export async function handleThinking(
   ctx: LoopContext,
@@ -39,36 +54,28 @@ export async function handleThinking(
   ctx.loopCachedCount = 0;
   ctx.doneReason = '';
 
-  const abortController = registerAbortController();
+  const activeRun = getActiveRun();
+  const runController =
+    activeRun && activeRun.runId === ctx.runId ? activeRun.abortController : registerAbortController();
+  const userSignal = runController.signal;
 
   const baseTimeout = state.get<number>('streamTimeout', 0);
   const numCtxForTimeout = getEffectiveNumCtx();
-  let STREAM_TIMEOUT_MS: number;
-  if (baseTimeout === 0) STREAM_TIMEOUT_MS = 0;
-  else if (baseTimeout > 0) STREAM_TIMEOUT_MS = Math.min(baseTimeout, 600_000);
+  let streamTimeoutMs: number;
+  if (baseTimeout === 0) streamTimeoutMs = 0;
+  else if (baseTimeout > 0) streamTimeoutMs = Math.min(baseTimeout, 600_000);
   else {
     const dynamicTimeout = Math.max(120_000, 120_000 + Math.floor(numCtxForTimeout / 1000) * 500);
-    STREAM_TIMEOUT_MS = Math.min(dynamicTimeout, 600_000);
+    streamTimeoutMs = Math.min(dynamicTimeout, 600_000);
   }
 
-  let totalTimer: ReturnType<typeof setTimeout> | null = null;
-  let timedOut = false;
-  if (STREAM_TIMEOUT_MS > 0) {
-    totalTimer = setTimeout(() => {
-      timedOut = true;
-      logWarn(`流式总超时 (${STREAM_TIMEOUT_MS / 1000}s)，中止本轮`);
-      abortController.abort();
-    }, STREAM_TIMEOUT_MS);
-  }
-
-  let progressTimer: ReturnType<typeof setInterval> | null = null;
-  let apiRetrySuccess = false;
-  let apiLastErr: Error | null = null;
   let bestPartialContent = '';
   let bestPartialThinking = '';
+  let apiLastErr: Error | null = null;
+  let progressTimer: ReturnType<typeof setInterval> | null = null;
 
-  for (let apiAttempt = 0; apiAttempt <= API_MAX_RETRIES; apiAttempt++) {
-    if (apiAttempt > 0) {
+  const attemptStream = async (attemptSignal: AbortSignal, attemptIndex: number): Promise<void> => {
+    if (attemptIndex > 0) {
       if (ctx.content.length > bestPartialContent.length) {
         bestPartialContent = ctx.content;
         bestPartialThinking = ctx.thinking;
@@ -78,24 +85,22 @@ export async function handleThinking(
       ctx.toolCalls.length = 0;
       ctx.loopCachedCount = 0;
       ctx.doneReason = '';
-      const retryDelay = 1000 * Math.pow(2, apiAttempt - 1);
-      logWarn(`API 重试 ${apiAttempt}/${API_MAX_RETRIES}: 等待 ${retryDelay}ms 后重试`, apiLastErr?.message || '');
-      await new Promise((r) => setTimeout(r, retryDelay));
+      logWarn(`API 重试 ${attemptIndex}/${LLM_RETRY_POLICY.maxRetries}`, apiLastErr?.message || '');
     }
 
-    const retryAC = apiAttempt > 0 ? registerAbortController() : abortController;
+    const attemptController = new AbortController();
+    const onAttemptAbort = (): void => attemptController.abort();
+    if (attemptSignal.aborted) throw createAbortError();
+    attemptSignal.addEventListener('abort', onAttemptAbort, { once: true });
 
-    if (totalTimer) {
-      clearTimeout(totalTimer);
-      totalTimer = null;
-    }
-    if (STREAM_TIMEOUT_MS > 0) {
-      timedOut = false;
+    let timedOut = false;
+    let totalTimer: ReturnType<typeof setTimeout> | null = null;
+    if (streamTimeoutMs > 0) {
       totalTimer = setTimeout(() => {
         timedOut = true;
-        logWarn(`流式总超时 (${STREAM_TIMEOUT_MS / 1000}s)，中止本轮`);
-        retryAC.abort();
-      }, STREAM_TIMEOUT_MS);
+        logWarn(`流式总超时 (${streamTimeoutMs / 1000}s)，中止本轮`);
+        attemptController.abort();
+      }, streamTimeoutMs);
     }
 
     try {
@@ -195,31 +200,13 @@ export async function handleThinking(
             }
           }
         },
-        retryAC,
+        attemptController,
       );
-
-      apiRetrySuccess = true;
-      break;
     } catch (err) {
-      if (totalTimer) {
-        clearTimeout(totalTimer);
-        totalTimer = null;
-      }
-      if (progressTimer) clearInterval(progressTimer as unknown as number);
+      if (timedOut) throw new Error(`流式调用超时 (${streamTimeoutMs / 1000}s)`);
+      if (attemptSignal.aborted || userSignal.aborted) throw createAbortError();
 
-      const isAbort = retryAC.signal.aborted;
-
-      // 只有计时器真正触发才算超时；配置了 streamTimeout 时用户主动停止
-      // 不能被误判为超时并进入指数退避重试。
-      if (isAbort && !timedOut) {
-        logInfo('流式调用已中止（用户操作）');
-        if (ctx.allToolRecords.length > 0) state.set('_abortToolRecords', ctx.allToolRecords);
-        throw err;
-      }
-
-      apiLastErr = err as Error;
-      const MAX_EMERGENCY_COMPRESS = 2;
-      const errMsg = apiLastErr.message || '';
+      const errMsg = (err as Error)?.message || String(err);
       const isContextOverflow =
         /context.*length|prompt.*too.*long|context.*window|maximum.*context|num_ctx|上下文.*超/i.test(errMsg);
       if (isContextOverflow && ctx.messages.length > 10 && ctx.emergencyCompressCount < MAX_EMERGENCY_COMPRESS) {
@@ -229,39 +216,66 @@ export async function handleThinking(
           errMsg.slice(0, 100),
         );
         try {
-          const compressAC = new AbortController();
-          const compressed = await compressWithLLM(ctx.messages, api, model, { abortController: compressAC });
-          const beforeTokens = estimateTokens(ctx.messages.map((m) => m.content || '').join(''));
-          const afterTokens = estimateTokens(compressed.map((m) => m.content || '').join(''));
-          if (compressed.length < ctx.messages.length && afterTokens < beforeTokens) {
-            ctx.messages.length = 0;
-            ctx.messages.push(...compressed);
-            logSuccess(`R8: 紧急压缩完成，剩余 ${ctx.messages.length} 条消息`);
-            apiAttempt--;
-            continue;
+          const compressController = new AbortController();
+          const onAbort = (): void => compressController.abort();
+          userSignal.addEventListener('abort', onAbort, { once: true });
+          try {
+            const compressed = await compressWithLLM(ctx.messages, api, model, {
+              abortController: compressController,
+            });
+            const beforeTokens = estimateTokens(ctx.messages.map((m) => m.content || '').join(''));
+            const afterTokens = estimateTokens(compressed.map((m) => m.content || '').join(''));
+            if (compressed.length < ctx.messages.length && afterTokens < beforeTokens) {
+              ctx.messages.length = 0;
+              ctx.messages.push(...compressed);
+              logSuccess(`R8: 紧急压缩完成，剩余 ${ctx.messages.length} 条消息`);
+            }
+          } finally {
+            userSignal.removeEventListener('abort', onAbort);
           }
         } catch (compressErr) {
+          if (isAbortError(compressErr) || userSignal.aborted) throw createAbortError();
           logWarn('R8: 紧急压缩失败', (compressErr as Error).message);
         }
       } else if (isContextOverflow && ctx.emergencyCompressCount >= MAX_EMERGENCY_COMPRESS) {
         logWarn(`R8: 紧急压缩已达上限 (${MAX_EMERGENCY_COMPRESS})，不再重试`);
       }
 
-      if (apiAttempt < API_MAX_RETRIES) {
-        logWarn(`流式调用异常 (尝试 ${apiAttempt + 1}/${API_MAX_RETRIES + 1})`, apiLastErr.message);
-        continue;
-      }
+      throw err;
+    } finally {
+      if (totalTimer) clearTimeout(totalTimer);
+      if (progressTimer) clearInterval(progressTimer as unknown as number);
+      progressTimer = null;
+      attemptSignal.removeEventListener('abort', onAttemptAbort);
     }
-  }
+  };
 
-  if (totalTimer) {
-    clearTimeout(totalTimer);
-    totalTimer = null;
-  }
-  if (progressTimer) clearInterval(progressTimer as unknown as number);
+  try {
+    await runWithRetry(LLM_RETRY_POLICY, userSignal, attemptStream, (error) => {
+      const message = (error as Error)?.message || String(error);
+      return { retryable: !isNonRetryableStreamError(message) };
+    });
+  } catch (err) {
+    apiLastErr = err as Error;
 
-  if (!apiRetrySuccess) {
-    logError('流式调用异常（已达最大重试）', apiLastErr?.message || '未知错误');
+    if (isAbortError(err) || userSignal.aborted) {
+      if (!ctx.content && bestPartialContent) {
+        ctx.content = bestPartialContent;
+        ctx.thinking = bestPartialThinking || ctx.thinking;
+      }
+      logInfo('流式调用已中止（用户操作）');
+      if (ctx.allToolRecords.length > 0) state.set('_abortToolRecords', ctx.allToolRecords);
+      throw err instanceof Error && err.name === 'AbortError' ? err : createAbortError();
+    }
+
+    const errMsg = apiLastErr.message || '';
+    const isContextOverflow =
+      /context.*length|prompt.*too.*long|context.*window|maximum.*context|num_ctx|上下文.*超/i.test(errMsg);
+    if (isContextOverflow) {
+      logWarn(`R8: 上下文溢出且重试已耗尽（已尝试紧急压缩 ${ctx.emergencyCompressCount}/${MAX_EMERGENCY_COMPRESS}）`);
+    }
+
+    logError('流式调用异常（已达最大重试）', apiLastErr.message || '未知错误');
     if (!ctx.content && bestPartialContent) {
       ctx.content = bestPartialContent;
       ctx.thinking = bestPartialThinking || ctx.thinking;
@@ -281,6 +295,8 @@ export async function handleThinking(
     );
     transition(ctx, S.TERMINATED);
     return;
+  } finally {
+    if (progressTimer) clearInterval(progressTimer as unknown as number);
   }
 
   ctx.lastLoopStats = {

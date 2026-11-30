@@ -17,7 +17,7 @@ export async function handleReflecting(
   callbacks: AgentCallbacks,
   _currentSession: ChatSession | null,
 ): Promise<void> {
-  if (isAborted()) return;
+  if (isAborted(ctx.runId)) return;
 
   if (ctx.loopCount >= ctx.maxLoops) {
     logWarn('ReAct Agent Loop 达到最大迭代次数限制');

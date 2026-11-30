@@ -8,7 +8,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { app } from 'electron';
 import { mainWindow } from './window-state.js';
-import { checkPathAllowed, checkCommandAllowed, addBlocklistExemptions, isSystemBlockedPath } from './tool-security.js';
+import { checkPathAllowed, checkCommandAllowed, addBlocklistExemptions, removeBlocklistExemptions, isSystemBlockedPath } from './tool-security.js';
+import { sanitizeCommandEnv } from './tools/command-output.js';
 
 /** 发送日志到渲染进程日志面板 */
 function sendLog(level: 'info' | 'success' | 'warn' | 'error' | 'debug', message: string, detail?: string): void {
@@ -32,6 +33,7 @@ export function ensureWorkspaceDir(): void {
 
 /** 获取当前工作空间目录（支持用户自定义） */
 let _workspaceDir = DEFAULT_WORKSPACE_DIR;
+let _previousUserWorkspace: string | null = null;
 
 export function getWorkspaceDir(): string {
   return _workspaceDir;
@@ -49,9 +51,18 @@ export function setWorkspaceDir(dir: string): void {
   if (!fs.existsSync(resolved)) {
     fs.mkdirSync(resolved, { recursive: true });
   }
+  const previous = _workspaceDir;
   _workspaceDir = resolved;
-  // 用户自定义的工作空间目录也需安全豁免
+  // 用户自定义的工作空间目录也需安全豁免；旧的自定义豁免必须移除，
+  // 否则切换工作空间后旧敏感目录仍然可被工具访问。
   addBlocklistExemptions([resolved]);
+  if (previous !== resolved && previous !== DEFAULT_WORKSPACE_DIR) {
+    removeBlocklistExemptions([previous]);
+  }
+  if (_previousUserWorkspace && _previousUserWorkspace !== resolved) {
+    removeBlocklistExemptions([_previousUserWorkspace]);
+  }
+  _previousUserWorkspace = resolved === DEFAULT_WORKSPACE_DIR ? null : resolved;
 }
 
 /**
@@ -70,7 +81,7 @@ export function startProcess(
   onExit: (code: number | null) => void
 ): { success: boolean; error?: string } {
   // 安全检查
-  const cmdCheck = checkCommandAllowed(command);
+  const cmdCheck = checkCommandAllowed(command, { workspaceDir: _workspaceDir });
   if (!cmdCheck.ok) {
     sendLog('warn', `🖥️ 命令被拦截`, `${command.slice(0, 100)} | ${cmdCheck.reason}`);
     return { success: false, error: cmdCheck.reason };
@@ -106,7 +117,7 @@ export function startProcess(
     const proc = spawn(shell, shellArgs, {
       cwd: workDir,
       env: {
-        ...process.env,
+        ...sanitizeCommandEnv(process.env),
         ...(isWin ? {} : { TERM: 'xterm-256color' }),
         LANG: 'en_US.UTF-8',
         LC_ALL: 'en_US.UTF-8',

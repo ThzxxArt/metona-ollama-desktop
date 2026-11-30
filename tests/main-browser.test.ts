@@ -10,6 +10,7 @@ const hoisted = vi.hoisted(() => {
   const fromPartition = vi.fn(() => ({
     clearCache: vi.fn(async () => undefined),
     clearStorageData: vi.fn(async () => undefined),
+    webRequest: { onBeforeRequest: vi.fn() },
   }));
   return { instances, classes, mainWindow, checkUrl, fromPartition };
 });
@@ -45,6 +46,7 @@ vi.mock('electron', () => {
         once: vi.fn((event: string, cb: AnyFn) => {
           this.onceHandlers.set(event, cb);
         }),
+        on: vi.fn(),
         removeListener: vi.fn((event: string, cb: AnyFn) => {
           if (this.onceHandlers.get(event) === cb) this.onceHandlers.delete(event);
         }),

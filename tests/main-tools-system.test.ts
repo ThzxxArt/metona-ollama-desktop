@@ -25,6 +25,7 @@ const h = vi.hoisted(() => ({
   queue: [] as unknown[],
   pathAllowed: vi.fn(() => ({ ok: true }) as { ok: boolean; reason?: string }),
   netCheck: vi.fn(async () => ({ ok: true }) as { ok: boolean; reason?: string }),
+  fetchImpl: vi.fn(),
   sendLog: vi.fn(),
   httpTimeout: 900_000,
 }));
@@ -36,12 +37,42 @@ vi.mock('../src/main/tool-handlers-shared.js', () => ({
   resolvePath: (p: string) => p,
 }));
 vi.mock('../src/main/net-guard.js', () => ({ checkPublicHttpUrl: h.netCheck }));
+vi.mock('../src/main/net/safe-http.js', () => ({
+  safeRequest: async (
+    url: string,
+    opts: { method?: string; headers?: Record<string, string>; body?: unknown; maxBytes?: number; onExceed?: string },
+  ) => {
+    const check = await h.netCheck(url);
+    if (!check.ok) throw new Error(check.reason || '安全拦截');
+    const resp = (await h.fetchImpl(url, {
+      method: opts.method,
+      headers: opts.headers,
+      body: opts.body,
+    })) as Response;
+    const raw = resp.arrayBuffer ? Buffer.from(await resp.arrayBuffer()) : Buffer.from(await resp.text());
+    const max = opts.maxBytes ?? raw.length;
+    if (raw.length > max && opts.onExceed === 'error') {
+      throw new Error(`响应超过 ${max} 字节限制`);
+    }
+    return {
+      status: resp.status,
+      headers: Object.fromEntries(resp.headers.entries()),
+      url,
+      body: raw.subarray(0, max),
+      truncated: raw.length > max,
+    };
+  },
+}));
 vi.mock('../src/main/tools/web.js', () => ({ getHTTPTimeout: () => h.httpTimeout }));
 
 import { handleDownloadFile, handleCompress } from '../src/main/tools/system.js';
 
 function enqueue(spec: SpawnSpec): void {
   h.queue.push(spec);
+}
+
+function enqueueListing(stdout = 'safe.txt'): void {
+  enqueue({ stdout });
 }
 
 function installSpawn(): void {
@@ -83,7 +114,7 @@ function makeResponse(
   } as unknown as Response;
 }
 
-const fetchMock = vi.fn();
+const fetchMock = h.fetchImpl;
 let tmpDir: string;
 
 const realSetImmediate = setImmediate;
@@ -246,22 +277,17 @@ describe('download_file', () => {
   });
 
   it('arrayBuffer 抛 abort 错误时返回实际配置的超时提示', async () => {
+    vi.useFakeTimers();
     h.httpTimeout = 5000;
-    const headers = new Headers({ 'content-type': 'application/octet-stream' });
-    fetchMock.mockResolvedValueOnce({
-      ok: true,
-      status: 200,
-      headers,
-      arrayBuffer: async () => {
-        throw new Error('The operation was aborted');
-      },
-    });
-    const r = await handleDownloadFile({ url: 'https://x.test/abort', destination: path.join(tmpDir, 'abort') });
+    fetchMock.mockRejectedValue(new Error('The operation was aborted'));
+    const r = await advanceUntilSettled(
+      handleDownloadFile({ url: 'https://x.test/abort', destination: path.join(tmpDir, 'abort') }),
+    );
     expect(r.success).toBe(false);
     expect(r.error).toBe('下载超时 (5s)');
   });
 
-  it('getHTTPTimeout 为 0 时使用 60s 兜底', async () => {
+  it('getHTTPTimeout 为 0 时禁用超时，不伪造 60s', async () => {
     vi.useFakeTimers();
     h.httpTimeout = 0;
     fetchMock.mockRejectedValue(new Error('The operation was aborted'));
@@ -269,7 +295,8 @@ describe('download_file', () => {
       handleDownloadFile({ url: 'https://x.test/zero', destination: path.join(tmpDir, 'zero') }),
     );
     expect(r.success).toBe(false);
-    expect(String(r.error)).toContain('下载超时 (60s)');
+    expect(String(r.error)).not.toContain('下载超时 (60s)');
+    expect(String(r.error)).toContain('aborted');
   });
 });
 
@@ -375,13 +402,14 @@ describe('compress extract', () => {
     const archive = path.join(tmpDir, 'a.zip');
     await fs.writeFile(archive, 'x');
     const dest = path.join(tmpDir, 'extract-zip');
+    enqueueListing();
     enqueue({});
     const r = await handleCompress({ action: 'extract', path: archive, destination: dest });
     expect(r.success).toBe(true);
     expect(r.action).toBe('extract');
     expect(r.destination).toBe(dest);
     expect(await fs.stat(dest).then((s) => s.isDirectory())).toBe(true);
-    const [cmd, args] = h.spawn.mock.calls[0] as [string, string[]];
+    const [cmd, args] = h.spawn.mock.calls[1] as [string, string[]];
     expect(cmd).toBe('unzip');
     expect(args).toEqual(['-o', archive, '-d', dest]);
   });
@@ -389,13 +417,14 @@ describe('compress extract', () => {
   it('tar 解压到默认目录', async () => {
     const archive = path.join(tmpDir, 'a.tar.gz');
     await fs.writeFile(archive, 'x');
+    enqueueListing();
     enqueue({});
     const r = await handleCompress({ action: 'extract', path: archive });
     expect(r.success).toBe(true);
     expect(r.destination).toBe(tmpDir);
-    const [cmd, args] = h.spawn.mock.calls[0] as [string, string[]];
+    const [cmd, args] = h.spawn.mock.calls[1] as [string, string[]];
     expect(cmd).toBe('tar');
-    expect(args).toEqual(['xzf', archive, '-C', tmpDir]);
+    expect(args).toEqual(['xzf', archive, '-C', tmpDir, '--no-same-owner', '--no-overwrite-dir']);
   });
 
   it('归档读取权限被拒绝', async () => {
@@ -425,6 +454,7 @@ describe('compress extract', () => {
   });
 
   it('close 非零返回 stderr', async () => {
+    enqueueListing();
     enqueue({ stderr: 'unzip: bad archive', code: 9 });
     const r = await handleCompress({
       action: 'extract',
@@ -436,6 +466,7 @@ describe('compress extract', () => {
   });
 
   it('close 非零且无 stderr 返回退出码', async () => {
+    enqueueListing();
     enqueue({ code: 7 });
     const r = await handleCompress({
       action: 'extract',
@@ -447,6 +478,7 @@ describe('compress extract', () => {
   });
 
   it('spawn error 事件返回错误', async () => {
+    enqueueListing();
     enqueue({ error: new Error('spawn unzip ENOENT') });
     const r = await handleCompress({
       action: 'extract',
@@ -461,6 +493,7 @@ describe('compress extract', () => {
     const original = Object.getOwnPropertyDescriptor(process, 'platform')!;
     Object.defineProperty(process, 'platform', { value: 'win32' });
     try {
+      enqueueListing();
       enqueue({});
       const r = await handleCompress({
         action: 'extract',
@@ -468,11 +501,37 @@ describe('compress extract', () => {
         destination: path.join(tmpDir, 'out-win'),
       });
       expect(r.success).toBe(true);
-      const [cmd, args] = h.spawn.mock.calls[0] as [string, string[]];
+      const [cmd, args] = h.spawn.mock.calls[1] as [string, string[]];
       expect(cmd).toBe('powershell');
       expect(args.join(' ')).toContain('Expand-Archive');
     } finally {
       Object.defineProperty(process, 'platform', original);
     }
+  });
+
+  it('拒绝路径穿越条目', async () => {
+    enqueueListing('../evil.txt');
+    const r = await handleCompress({
+      action: 'extract',
+      path: '/a.tar.gz',
+      destination: path.join(tmpDir, 'out-evil'),
+    });
+    expect(r.success).toBe(false);
+    expect(String(r.error)).toContain('路径穿越');
+    expect(h.spawn).toHaveBeenCalledTimes(1);
+  });
+
+  it('拒绝绝对路径条目', async () => {
+    enqueueListing('/etc/passwd');
+    const r = await handleCompress({ action: 'extract', path: '/a.zip', destination: path.join(tmpDir, 'out-abs') });
+    expect(r.success).toBe(false);
+    expect(String(r.error)).toContain('绝对路径');
+  });
+
+  it('拒绝超量条目', async () => {
+    enqueueListing(Array.from({ length: 10_001 }, (_, i) => `f${i}`).join('\n'));
+    const r = await handleCompress({ action: 'extract', path: '/a.zip', destination: path.join(tmpDir, 'out-many') });
+    expect(r.success).toBe(false);
+    expect(String(r.error)).toContain('条目过多');
   });
 });

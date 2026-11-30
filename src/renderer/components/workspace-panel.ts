@@ -5,7 +5,7 @@
 
 import { logInfo, logError, logDebug } from '../services/log-service.js';
 import { escapeHtml, formatSize } from '../utils/utils.js';
-import { addToolResultHighlighting } from './chat-area.js';
+import { addToolResultHighlighting, renderBrowserToolResult } from './chat-area.js';
 import { getEnabledToolDefinitions } from '../services/tool-registry.js';
 import { getWorkspaceDirPath as getSharedWorkspaceDirPath, setWorkspaceDirPath } from '../services/workspace-state.js';
 
@@ -256,6 +256,27 @@ function bindEvents(): void {
   document.querySelector('#wsTabTools')?.addEventListener('click', () => switchTab('tools'));
   document.querySelector('#wsTabFiles')?.addEventListener('click', () => switchTab('files'));
 
+  // Tab 键盘导航（WAI-ARIA tablist 模式）
+  const tablist = document.querySelector('.ws-tabs');
+  tablist?.addEventListener('keydown', (e) => {
+    const event = e as KeyboardEvent;
+    const tabs: Array<{ id: string; tab: 'terminal' | 'tools' | 'files' }> = [
+      { id: 'wsTabTerminal', tab: 'terminal' },
+      { id: 'wsTabTools', tab: 'tools' },
+      { id: 'wsTabFiles', tab: 'files' },
+    ];
+    const current = tabs.findIndex((item) => item.tab === activeTab);
+    let next = current;
+    if (event.key === 'ArrowRight') next = (current + 1) % tabs.length;
+    else if (event.key === 'ArrowLeft') next = (current - 1 + tabs.length) % tabs.length;
+    else if (event.key === 'Home') next = 0;
+    else if (event.key === 'End') next = tabs.length - 1;
+    else return;
+    event.preventDefault();
+    switchTab(tabs[next].tab);
+    document.getElementById(tabs[next].id)?.focus();
+  });
+
   // 停止按钮
   document.querySelector('#wsStopBtn')?.addEventListener('click', killCurrentProcess);
 
@@ -503,17 +524,38 @@ export function renderPanel(): void {
   const toolsTab = document.querySelector('#wsTabTools') as HTMLElement;
   const filesTab = document.querySelector('#wsTabFiles') as HTMLElement;
 
-  if (termTab) termTab.classList.toggle('active', activeTab === 'terminal');
-  if (toolsTab) toolsTab.classList.toggle('active', activeTab === 'tools');
-  if (filesTab) filesTab.classList.toggle('active', activeTab === 'files');
+  if (termTab) {
+    termTab.classList.toggle('active', activeTab === 'terminal');
+    termTab.setAttribute('aria-selected', String(activeTab === 'terminal'));
+    termTab.tabIndex = activeTab === 'terminal' ? 0 : -1;
+  }
+  if (toolsTab) {
+    toolsTab.classList.toggle('active', activeTab === 'tools');
+    toolsTab.setAttribute('aria-selected', String(activeTab === 'tools'));
+    toolsTab.tabIndex = activeTab === 'tools' ? 0 : -1;
+  }
+  if (filesTab) {
+    filesTab.classList.toggle('active', activeTab === 'files');
+    filesTab.setAttribute('aria-selected', String(activeTab === 'files'));
+    filesTab.tabIndex = activeTab === 'files' ? 0 : -1;
+  }
 
   const termContent = document.querySelector('#wsTerminalContent') as HTMLElement;
   const toolsContent = document.querySelector('#wsToolsContent') as HTMLElement;
   const filesContent = document.querySelector('#wsFilesContent') as HTMLElement;
 
-  if (termContent) termContent.style.display = activeTab === 'terminal' ? '' : 'none';
-  if (toolsContent) toolsContent.style.display = activeTab === 'tools' ? '' : 'none';
-  if (filesContent) filesContent.style.display = activeTab === 'files' ? '' : 'none';
+  if (termContent) {
+    termContent.style.display = activeTab === 'terminal' ? '' : 'none';
+    termContent.setAttribute('aria-hidden', String(activeTab !== 'terminal'));
+  }
+  if (toolsContent) {
+    toolsContent.style.display = activeTab === 'tools' ? '' : 'none';
+    toolsContent.setAttribute('aria-hidden', String(activeTab !== 'tools'));
+  }
+  if (filesContent) {
+    filesContent.style.display = activeTab === 'files' ? '' : 'none';
+    filesContent.setAttribute('aria-hidden', String(activeTab !== 'files'));
+  }
 
   if (activeTab === 'terminal') {
     renderTerminal();
@@ -697,15 +739,16 @@ function renderFileList(): void {
     const icon = entry.type === 'directory' ? '📁' : getFileIcon(entry.name);
     const size = entry.size !== null ? formatSize(entry.size) : '';
     const fullPath = (currentFileDir + '/' + entry.name).replace(/\/+/g, '/');
+    const action = entry.type === 'directory' ? '打开目录' : '预览文件';
 
-    return `<div class="ws-file-item" data-name="${escapeHtml(entry.name)}" data-type="${entry.type}" data-path="${escapeHtml(fullPath)}">
+    return `<div class="ws-file-item" role="button" tabindex="0" aria-label="${action}：${escapeHtml(entry.name)}" data-name="${escapeHtml(entry.name)}" data-type="${entry.type}" data-path="${escapeHtml(fullPath)}">
       <span class="ws-file-icon">${icon}</span>
       <span class="ws-file-name">${escapeHtml(entry.name)}</span>
       <span class="ws-file-size">${size}</span>
     </div>`;
   }).join('');
 
-  // 绑定点击事件
+  // 绑定点击与键盘事件
   container.querySelectorAll('.ws-file-item').forEach(item => {
     item.addEventListener('click', () => {
       const el = item as HTMLElement;
@@ -718,6 +761,13 @@ function renderFileList(): void {
       } else {
         openFile(filePath, name);
       }
+    });
+
+    item.addEventListener('keydown', (event) => {
+      const e = event as KeyboardEvent;
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      e.preventDefault();
+      (item as HTMLElement).click();
     });
 
     item.addEventListener('dblclick', () => {
@@ -1028,7 +1078,7 @@ function renderToolCard(tc: ToolCallRecord): string {
   const name = getToolDisplayName(tc.name);
   const statusClass = tc.status === 'running' ? 'tool-call-running'
     : tc.status === 'pending' ? 'tool-call-pending'
-    : tc.status === 'error' ? 'tool-call-error'
+    : tc.status === 'error' ? 'tool-call-error is-error'
     : tc.status === 'success' ? 'tool-call-success'
     : tc.status === 'cancelled' ? 'tool-call-cancelled'
     : '';
@@ -1064,6 +1114,9 @@ function renderToolCard(tc: ToolCallRecord): string {
           `<div class="tool-result-entry">[${i + 1}] ${escapeHtml(item.title)}<br><code>${escapeHtml(item.url)}</code></div>`
         ).join('');
         resultHtml += `<div class="tool-result-meta">共 ${r.total || results.length} 条结果</div>`;
+      } else if (tc.name === 'browser') {
+        // 专用卡片：截图仅展示尺寸，不渲染 base64。
+        resultHtml = renderBrowserToolResult(r, String(args.action || r.action || ''));
       } else if (tc.name === 'read_file' && r.content) {
         const content = String(r.content);
         const lines = content.split('\n');

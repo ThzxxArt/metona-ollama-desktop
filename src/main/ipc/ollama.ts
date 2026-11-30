@@ -68,6 +68,20 @@ export function registerOllamaIPC(): void {
     return { success: true, hasApiKey: false };
   });
 
+  handleTrusted('searxng:key:set', async (_event, key: unknown) => {
+    const parsed = parseArgs(apiKeySchema, key);
+    const result = await getOllamaSecretStore().setSearchKey(parsed);
+    console.log(`[searxng] API Key 已${result.persisted ? '加密保存' : '载入内存'}`);
+    return { success: result.success, hasKey: getOllamaSecretStore().hasSearchKey(), error: result.error };
+  });
+
+  handleTrusted('searxng:key:clear', () => {
+    getOllamaSecretStore().clearSearchKey();
+    return { success: true, hasKey: false };
+  });
+
+  handleTrusted('searxng:key:status', () => getOllamaSecretStore().hasSearchKey());
+
   handleTrusted('ollama:test', () => client.testConnection());
   handleTrusted('ollama:models', () => client.listModels());
   handleTrusted('ollama:ps', () => client.psModels());
