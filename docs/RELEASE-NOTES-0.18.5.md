@@ -100,11 +100,11 @@ npm run coverage:merge
 
 | 平台 | 文件 | SHA256 |
 |---|---|---|
-| Windows x64 | `Metona.Ollama.Setup.v0.18.5.exe` | `待 Release workflow 生成后回填` |
-| Linux x64 | `Metona.Ollama.v0.18.5-x86_64.AppImage` | `待 Release workflow 生成后回填` |
-| Linux x64 | `metona-ollama_0.18.5_amd64.deb` | `待 Release workflow 生成后回填` |
-| macOS x64 | `Metona.Ollama.v0.18.5-mac-x64.zip` | `待 Release workflow 生成后回填` |
-| macOS arm64 | `Metona.Ollama.v0.18.5-mac-arm64.zip` | `待 Release workflow 生成后回填` |
+| Windows x64 | `Metona.Ollama.Setup.v0.18.5.exe` | `43990174915003e7ad540fc08d0d1f619056c49fe95b84206c8a6bc70a1e5946` |
+| Linux x64 | `Metona.Ollama.v0.18.5-x86_64.AppImage` | `50c9bd3c49f2783174a9de11132cf6437cf3f64fd2275630c84af426044e045c` |
+| Linux x64 | `metona-ollama_0.18.5_amd64.deb` | `e58f206fd0d9d2723ad6cf2ca461a742ce27537c96ad67786efd6f93e94ef512` |
+| macOS x64 | `Metona.Ollama.v0.18.5-mac-x64.zip` | `d75e0ae1a3d9b22fbffbe48927585c1007df31e302e7ba79620fbcaa771867d6` |
+| macOS arm64 | `Metona.Ollama.v0.18.5-mac-arm64.zip` | `c87e235c85792ec349f4243dafb607d3b40f28d31a02bb723687bfcc62d536d6` |
 
 官方 SHA256 汇总见 Release 附件 `SHA256SUMS.txt`。
 
