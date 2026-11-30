@@ -1274,6 +1274,28 @@ describe('token-dashboard', () => {
     closeTokenDashboard();
   });
 
+  it('压缩摘要不计入用户轮次', async () => {
+    hoisted.getAllTokenStats.mockResolvedValueOnce(globalStats([]));
+    state.set(
+      KEYS.CURRENT_SESSION,
+      makeSession([
+        msg('user', 'q1'),
+        msg('assistant', 'a1', { prompt_eval_count: 100, eval_count: 50 }),
+        msg('user', '摘要', { compressed: true }),
+        msg('assistant', 'a2', { prompt_eval_count: 200, eval_count: 100 }),
+        msg('user', 'q2'),
+        msg('assistant', 'a3', { prompt_eval_count: 300, eval_count: 150 }),
+      ]),
+    );
+    openTokenDashboard();
+    await new Promise((r) => setTimeout(r, 20));
+    (el('#tdViewToggle [data-view="session"]') as HTMLElement).click();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(el('#tdChartTitle').textContent).toContain('按轮次');
+    expect(el('#tdChart').textContent).toContain('共 2 轮');
+    closeTokenDashboard();
+  });
+
   it('当前会话视图：环形图、轮次表、流式与估算提示', async () => {
     hoisted.modelCtx = 65536;
     state.set(

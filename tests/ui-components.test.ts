@@ -493,6 +493,37 @@ describe('model-bar', () => {
     expect(getEffectiveNumCtx()).toBe(1024);
   });
 
+  it('能力探测并发上限 4 且缓存命中', async () => {
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const names: string[] = [];
+    const showModel = vi.fn(async (name: string) => {
+      inFlight++;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((r) => setTimeout(r, 5));
+      names.push(name);
+      inFlight--;
+      return { capabilities: ['completion'], model_info: {} };
+    });
+    state.set(
+      KEYS.API,
+      makeApi({
+        listModels: vi.fn(async () => ({
+          models: Array.from({ length: 10 }, (_, i) => ({ name: `m${i}`, size: 1 })),
+        })),
+        showModel,
+      }) as never,
+    );
+    await loadModels();
+    expect(names).toHaveLength(10);
+    expect(maxInFlight).toBeLessThanOrEqual(4);
+    expect(maxInFlight).toBeGreaterThan(1);
+    expect(showModel).toHaveBeenCalledTimes(10);
+
+    await loadModels();
+    expect(showModel).toHaveBeenCalledTimes(10);
+  });
+
   it('loadModels 空列表与加载失败显示占位', async () => {
     state.set(KEYS.API, makeApi({ listModels: vi.fn(async () => ({ models: [] })) }) as never);
     await loadModels();

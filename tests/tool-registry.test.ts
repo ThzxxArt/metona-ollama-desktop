@@ -213,10 +213,9 @@ describe('getRelevantToolDefinitions', () => {
     expect(names).toContain('web_fetch');
   });
 
-  it('过滤后过少时回退到全部', () => {
-    // 极小匹配场景 → 保留核心 + 至少 60% 规则，回退为全部
+  it('长查询同样返回全量（0.18.6 删除语义过滤层）', () => {
     const tools = getRelevantToolDefinitions('随便问点什么奇怪的内容呢');
-    expect(tools.length).toBeGreaterThanOrEqual(8);
+    expect(tools).toHaveLength(getEnabledToolDefinitions().length);
   });
 });
 

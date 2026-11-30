@@ -82,66 +82,15 @@ export function getEnabledToolDefinitions(): ToolDefinition[] {
   return [...builtIn, ..._mcpToolCache];
 }
 
-// R55: 语义工具检索 — 根据用户查询过滤相关工具，减少上下文占用
-
-/** 核心工具集 — 始终包含的关键工具 */
-const CORE_TOOLS = new Set([
-  'read_file', 'write_file', 'list_directory', 'search_files', 'edit_file',
-  'run_command', 'web_search', 'web_fetch', 'memory', 'git',
-]);
-
-/** 工具关键词映射 — 用于语义匹配 */
-const TOOL_KEYWORDS: Record<string, string[]> = {
-  read_file: ['read', 'file', '读取', '文件', '看', '查看', '内容', '打开文件', 'cat', 'less', 'head', 'tail', '批量读取', '多个文件'],
-  write_file: ['write', 'file', '写入', '保存', '创建文件', '输出', '写入文件', '写入内容', 'echo', 'mkdir', '创建目录', '新建文件夹'],
-  list_directory: ['list', 'directory', '目录', '文件夹', '列', 'ls', '列出', '查看目录', 'tree', '树', '目录结构', '层级'],
-  search_files: ['search', 'find', '搜索', '查找', 'grep', '正则', '通配符', 'rg', 'ag'],
-  delete_file: ['delete', 'remove', '删除', 'rm', '移除', '清空'],
-  run_command: ['run', 'command', 'shell', '执行', '命令', '终端', 'cmd', 'powershell', 'bash', '脚本'],
-  file_transfer: ['move', 'rename', 'copy', '移动', '重命名', 'mv', '复制', 'cp', '拷贝'],
-  web_fetch: ['fetch', 'url', '网页', '抓取', '获取', '爬虫', '网页内容', '页面', '网址', '链接', '请求'],
-  web_search: ['search', 'web', '搜索', '联网', '查', 'google', 'bing', '百度', '搜狗', '360', '查询', '在线搜索'],
-  edit_file: ['edit', 'replace', '编辑', '替换', '修改', 'sed', '补丁', 'patch', '修改文件'],
-  download_file: ['download', '下载', '保存到本地', '下载文件'],
-  git: ['git', 'commit', 'push', 'pull', 'branch', '仓库', '版本控制', 'checkout', 'merge', 'diff', 'log', 'stash', 'tag'],
-  compress: ['compress', 'zip', 'tar', '压缩', '解压', 'extract', '打包', '归档', '解压缩', 'gzip'],
-  memory: ['memory', '记忆', 'remember', 'save', 'rule', '规则', '记住', '偏好', '事实', '遗忘', '回忆'],
-  session: ['session', 'history', '会话', '历史', '历史记录', '会话列表', '读取会话'],
-  spawn_task: ['sub', 'agent', 'delegate', '子代理', '委派', '并行', '子任务', '委派任务'],
-  browser: ['browser', 'open', '浏览器', '打开网页', '访问', '浏览', '截图', '点击', '输入', '滚动', '等待', 'javascript'],
-};
-
-/** R55: 根据用户查询语义过滤工具定义，减少 token 占用 */
-export function getRelevantToolDefinitions(userQuery: string): ToolDefinition[] {
-  const allTools = getEnabledToolDefinitions();
-  // 查询为空或很短时返回全部
-  if (!userQuery || userQuery.length < 5) return allTools;
-
-  const queryLower = userQuery.toLowerCase();
-  const relevantTools = new Set<string>();
-
-  // 核心工具始终包含
-  for (const t of CORE_TOOLS) relevantTools.add(t);
-
-  // 语义匹配
-  for (const [toolName, keywords] of Object.entries(TOOL_KEYWORDS)) {
-    if (relevantTools.has(toolName)) continue;
-    for (const kw of keywords) {
-      if (queryLower.includes(kw.toLowerCase())) {
-        relevantTools.add(toolName);
-        break;
-      }
-    }
-  }
-
-  // 如果匹配到的工具太少，返回全部（避免遗漏）
-  if (relevantTools.size < 8) return allTools;
-
-  const filtered = allTools.filter(t => relevantTools.has(t.function.name));
-  // 确保不过度过滤 — 至少保留 60% 的工具
-  if (filtered.length < allTools.length * 0.6) return allTools;
-
-  return filtered;
+/**
+ * 0.18.6：删除“语义工具过滤”层。
+ *
+ * 旧实现的关键词命中率极低，几乎总是回退到全量工具，却额外维护了一份
+ * 与工具目录不同步的关键词表。18 个内置工具的完整定义体积可控，直接返回
+ * 全量启用工具更可预测，也避免“用户提到某关键词就丢工具”的隐性行为。
+ */
+export function getRelevantToolDefinitions(_userQuery: string): ToolDefinition[] {
+  return getEnabledToolDefinitions();
 }
 
 /** MCP 工具缓存 */

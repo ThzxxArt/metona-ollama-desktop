@@ -119,8 +119,8 @@ function collectRoundData(messages: ChatMessage[]): RoundData[] {
   let currentTurn: RoundData | null = null;
 
   for (const msg of messages) {
-    if (msg.role === 'user') {
-      // 新轮次开始
+    if (msg.role === 'user' && !msg.compressed) {
+      // 新轮次开始（压缩摘要不是用户轮次，不能计入轮次统计）
       if (currentTurn) rounds.push(currentTurn);
       turnNum++;
       currentTurn = {

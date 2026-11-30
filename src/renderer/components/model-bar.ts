@@ -152,9 +152,20 @@ async function filterEmbedModels(models: Array<{ name: string }>): Promise<void>
   const api = state.get<OllamaAPI>(KEYS.API);
   if (!api) return;
 
-  for (const m of models) {
+  const removeNonCompletion = (name: string): void => {
+    const opt = modelSelectEl.querySelector(`option[value="${CSS.escape(name)}"]`);
+    if (opt) opt.remove();
+    logDebug(`模型 ${name} 不是 completion 模型，已移除`);
+  };
+
+  const probeOne = async (name: string): Promise<void> => {
+    const cached = modelCapabilityCache.get(name);
+    if (cached) {
+      if (!cached.completion) removeNonCompletion(name);
+      return;
+    }
     try {
-      const info = await api.showModel(m.name);
+      const info = await api.showModel(name);
       const caps = info.capabilities || [];
       const isCompletion = caps.includes('completion');
 
@@ -167,22 +178,30 @@ async function filterEmbedModels(models: Array<{ name: string }>): Promise<void>
         }
       }
 
-      modelCapabilityCache.set(m.name, {
+      modelCapabilityCache.set(name, {
         think: caps.includes('thinking'),
         vision: caps.includes('vision'),
         tools: caps.includes('tools'),
         completion: isCompletion,
         contextLength,
       });
-      if (!isCompletion) {
-        const opt = modelSelectEl.querySelector(`option[value="${CSS.escape(m.name)}"]`);
-        if (opt) opt.remove();
-        logDebug(`模型 ${m.name} 不是 completion 模型，已移除`);
-      }
+      if (!isCompletion) removeNonCompletion(name);
     } catch {
-      /* ignore */
+      /* 单个模型探测失败不影响其他模型 */
     }
-  }
+  };
+
+  // 并发限制 4：避免几十个模型串行探测造成启动卡顿，也避免瞬时打满服务端。
+  const CONCURRENCY = 4;
+  let cursor = 0;
+  const workers = Array.from({ length: Math.min(CONCURRENCY, models.length) }, async () => {
+    while (true) {
+      const index = cursor++;
+      if (index >= models.length) return;
+      await probeOne(models[index].name);
+    }
+  });
+  await Promise.all(workers);
 
   updateOptionIcons();
 

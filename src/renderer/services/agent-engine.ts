@@ -454,6 +454,18 @@ async function handleExecuting(
         role: 'tool', tool_name: record.name,
         content: `<<<TOOL_RESULT_START name="${record.name}">>>\n${r92Header}\n${formattedResult}\n<<<TOOL_RESULT_END>>>`
       });
+      // 审计轨迹：按工具调用落一条 trace，缓冲写入 DB；失败自动降级 localStorage。
+      void saveTrace({
+        sessionId: ctx.sessionId,
+        stepIndex: ctx.loopCount,
+        thought: (ctx.thinking || '').slice(0, 4000),
+        action: record.name,
+        actionInput: JSON.stringify(record.arguments).slice(0, 8000),
+        observation: formattedResult.slice(0, 8000),
+        loopCount: ctx.loopCount,
+        ...(record.status === 'error' ? { errorPattern: String(record.result?.error || 'tool_error').slice(0, 500) } : {}),
+        createdAt: Date.now(),
+      });
       // P1-3 优化：移除逐次 nudge 注入，改为 SOUL.md / AGENTS.md 通用规则
       // 原逻辑：memory/session/spawn_task 后注入额外 user 消息
       // 问题：每轮最多多4条合成 user 消息，污染上下文

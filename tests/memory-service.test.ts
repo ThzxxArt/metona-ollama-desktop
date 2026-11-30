@@ -133,6 +133,21 @@ describe('applyTTLDecay', () => {
     expect(r.removed).toBe(0);
   });
 
+  it('旧 fact 每 30 天降低 1 点 importance 并持久化变更', () => {
+    const r = applyTTLDecay([agedEntry('f4', 'fact', 6, 65)]);
+    expect(r.removed).toBe(0);
+    expect(r.changed).toBe(true);
+    expect(r.decayed[0].importance).toBe(4);
+  });
+
+  it('受访问保护的 fact 不降低 importance', () => {
+    const entry = agedEntry('f5', 'fact', 6, 65);
+    entry.lastAccessed = now;
+    const r = applyTTLDecay([entry]);
+    expect(r.changed).toBe(false);
+    expect(r.decayed[0].importance).toBe(6);
+  });
+
   it('preference 超过 90 天且 importance<=3 被移除', () => {
     const r = applyTTLDecay([agedEntry('p1', 'preference', 2, 100)]);
     expect(r.removed).toBe(1);

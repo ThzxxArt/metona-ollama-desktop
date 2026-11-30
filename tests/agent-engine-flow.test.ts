@@ -62,6 +62,7 @@ const hoisted = vi.hoisted(() => {
     search: vi.fn(async () => []),
     formatMemoryContext: vi.fn(() => ''),
     extractAndSaveMemories: vi.fn(async () => {}),
+    saveTrace: vi.fn(async () => {}),
   };
 });
 
@@ -120,7 +121,7 @@ vi.mock('../src/renderer/services/memory-service.js', () => ({
 vi.mock('../src/renderer/services/agent/trace.js', () => ({
   getTraceFallbackBackup: () => [],
   restoreTraceFallbackBackup: vi.fn(),
-  saveTrace: vi.fn(async () => {}),
+  saveTrace: hoisted.saveTrace,
   flushAllTraces: vi.fn(async () => {}),
 }));
 
@@ -646,6 +647,24 @@ describe('runAgentLoop 中止与异常', () => {
     await runAgentLoop('hi', [], [], makeCallbacks());
     expect(hoisted.setSubAgentConfirmHandler).toHaveBeenCalledWith(expect.any(Function));
     expect(hoisted.setSubAgentConfirmHandler).toHaveBeenLastCalledWith(null);
+  });
+
+  it('工具执行写入审计 trace', async () => {
+    let call = 0;
+    const chatStream = vi.fn(async (_params: any, onChunk: any) => {
+      call++;
+      if (call === 1) onChunk(toolChunk('read_file', { path: 'a.txt' }));
+      else onChunk(finalChunk('done'));
+    });
+    state.set(KEYS.API, makeApi(chatStream));
+    await runAgentLoop('读文件', [], [], makeCallbacks());
+    expect(hoisted.saveTrace).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sessionId: 'session-1',
+        action: 'read_file',
+        loopCount: expect.any(Number),
+      }),
+    );
   });
 
   it('非副作用工具结果级瞬态错误会重试', async () => {

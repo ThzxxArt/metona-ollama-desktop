@@ -22,6 +22,7 @@ const hoisted = vi.hoisted(() => ({
   executeHooks: vi.fn(async () => ({ results: [], allPassed: true })),
   recordIteration: vi.fn(),
   search: vi.fn(async () => []),
+  getGlobalMemories: vi.fn(async () => []),
   formatMemoryContext: vi.fn(() => 'memory context'),
   loadCustomFiles: vi.fn(async () => {}),
   buildStandardPrompts: vi.fn(() => ['[环境] test', '[日期] test']),
@@ -52,6 +53,7 @@ vi.mock('../src/renderer/services/hooks.js', () => ({ executeHooks: hoisted.exec
 vi.mock('../src/renderer/services/agent-metrics.js', () => ({ recordIteration: hoisted.recordIteration }));
 vi.mock('../src/renderer/services/memory-service.js', () => ({
   search: hoisted.search,
+  getGlobalMemories: hoisted.getGlobalMemories,
   formatMemoryContext: hoisted.formatMemoryContext,
 }));
 vi.mock('../src/renderer/components/model-bar.js', () => ({ getEffectiveNumCtx: () => 8192 }));
@@ -499,6 +501,17 @@ describe('handleInit', () => {
     expect(ctx.messages[1].tool_calls).toHaveLength(1);
     expect(ctx.messages.at(-1)).toMatchObject({ role: 'user', content: 'hello', images: ['pic'] });
     expect(state.get('_lastSystemPrompt')).toContain('【工作空间】');
+  });
+
+  it('图片-only 消息仍注入全局 rule/preference 记忆', async () => {
+    hoisted.getGlobalMemories.mockResolvedValueOnce([
+      { id: 'm1', type: 'rule', content: '始终使用中文', importance: 9, tags: [], score: 109 },
+    ]);
+    const ctx = makeCtx({ state: S.INIT });
+    await handleInit(ctx, api as never, 'm', callbacks(), '', ['a'], [], session);
+    expect(hoisted.getGlobalMemories).toHaveBeenCalledWith(6);
+    expect(hoisted.search).not.toHaveBeenCalled();
+    expect(ctx.messages[0].content).toContain('memory context');
   });
 
   it('空文本带单图/多图时生成默认用户消息', async () => {

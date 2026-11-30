@@ -23,6 +23,7 @@ const hoisted = vi.hoisted(() => ({
     chat: vi.fn(async () => ({ message: { content: 'ok' } })),
     chatStream: vi.fn(async () => {}),
     unloadModels: vi.fn(async () => ({ success: true, unloaded: 0 })),
+    invalidateModelsCache: vi.fn(),
   },
 }));
 

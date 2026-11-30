@@ -37,6 +37,22 @@ export interface OllamaClientOptions {
 
 const thirdPartyAdapters: Record<ThirdPartyProvider, ProviderAdapter> = { openai, anthropic };
 
+/**
+ * `/api/tags` 短缓存：启动时 testConnection + loadModels + 设置面板刷新
+ * 会在数百毫秒内重复请求同一个列表，合并为一次。
+ */
+const MODELS_CACHE_TTL_MS = 2_000;
+let _modelsCache: { key: string; at: number; data: OllamaModelsResponse } | null = null;
+
+export function invalidateModelsCache(): void {
+  _modelsCache = null;
+}
+
+function modelsCacheKey(): string {
+  const settings = loadOllamaSettings();
+  return `${settings.provider}|${getEffectiveBaseUrl(settings)}`;
+}
+
 /** 按 provider 选择第三方适配器；ollama 返回 null 走原生 NDJSON。 */
 function getThirdPartyAdapter(): ProviderAdapter | null {
   const provider = loadOllamaSettings().provider;
@@ -128,10 +144,18 @@ export async function getVersion(): Promise<OllamaVersionResponse> {
   return { ...version, provider: 'ollama' };
 }
 
-export async function listModels(): Promise<OllamaModelsResponse> {
+export async function listModels(force = false): Promise<OllamaModelsResponse> {
   const adapter = getThirdPartyAdapter();
   if (adapter) return adapter.listModels();
-  return requestJson<OllamaModelsResponse>('/api/tags');
+
+  const key = modelsCacheKey();
+  const now = Date.now();
+  if (!force && _modelsCache && _modelsCache.key === key && now - _modelsCache.at < MODELS_CACHE_TTL_MS) {
+    return _modelsCache.data;
+  }
+  const data = await requestJson<OllamaModelsResponse>('/api/tags');
+  _modelsCache = { key, at: Date.now(), data };
+  return data;
 }
 
 export async function psModels(): Promise<OllamaPsResponse> {

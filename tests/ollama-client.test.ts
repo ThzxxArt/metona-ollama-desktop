@@ -55,6 +55,7 @@ import {
   chatStream,
   unloadModels,
   unloadModelsOnExit,
+  invalidateModelsCache,
 } from '../src/main/ollama/client.js';
 
 const fetchMock = vi.fn();
@@ -69,6 +70,7 @@ function jsonResponse(data: unknown, status = 200): Response {
 beforeEach(() => {
   fetchMock.mockReset();
   vi.stubGlobal('fetch', fetchMock);
+  invalidateModelsCache();
   hoisted.key = null;
   hoisted.baseUrl = 'http://127.0.0.1:11434';
   hoisted.settings = {
@@ -95,6 +97,27 @@ describe('Ollama 客户端请求与认证', () => {
     await listModels();
     const init = fetchMock.mock.calls[0][1] as RequestInit;
     expect((init.headers as Record<string, string>).Authorization).toBe('Bearer sk-test');
+  });
+
+  it('listModels 短缓存合并启动重复请求', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ models: [{ name: 'a' }] }));
+    await listModels();
+    await listModels();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    invalidateModelsCache();
+    fetchMock.mockResolvedValueOnce(jsonResponse({ models: [{ name: 'b' }] }));
+    await expect(listModels()).resolves.toEqual({ models: [{ name: 'b' }] });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('testConnection 复用 listModels 缓存', async () => {
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ models: [{ name: 'a' }] }))
+      .mockResolvedValueOnce(jsonResponse({ version: '0.40.16' }));
+    await listModels();
+    await expect(testConnection()).resolves.toMatchObject({ ok: true, version: '0.40.16', modelCount: 1 });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it('模型/运行/详情/embed 接口路径正确', async () => {

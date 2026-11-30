@@ -60,6 +60,8 @@
 > **0.18.4** removes hardcoded model names, passes Think `max` through to OpenAI-compatible services, and automatically falls back from `max_tokens` to `max_completion_tokens` when required.
 >
 > **0.18.5** is a full root-cause patch for Agent abort/retry/session races, command and path security boundaries, SSRF and archive traversal, third-party structured output and streaming usage, backup completeness and future-schema protection, plus responsive layout and accessibility. No database migration; upgrades in place from 0.18.4.
+>
+> **0.18.6** completes the remaining 0.18.5 P2 items: memory TTL importance decay, global memory injection for image-only messages, compressed-summary exclusion from token rounds, tool-execution trace auditing, startup `/models` request coalescing, concurrent cached model capability probing, and removal of the ineffective semantic tool filter. Upgrades in place from 0.18.5.
 
 ## Screenshots
 
@@ -83,11 +85,11 @@ Get the latest packages from [Releases](https://github.com/ThzxxArt/metona-ollam
 
 | Platform | Artifact | Notes |
 |---|---|---|
-| Windows x64 | `Metona.Ollama.Setup.v0.18.5.exe` | NSIS; unsigned, SmartScreen may warn |
-| Linux x64 | `Metona.Ollama.v0.18.5-x86_64.AppImage` | Portable; `chmod +x` then run |
-| Linux x64 | `metona-ollama_0.18.5_amd64.deb` | Debian / Ubuntu |
-| macOS x64 | `Metona.Ollama.v0.18.5-mac-x64.zip` | Unsigned, not notarized |
-| macOS arm64 | `Metona.Ollama.v0.18.5-mac-arm64.zip` | Apple Silicon |
+| Windows x64 | `Metona.Ollama.Setup.v0.18.6.exe` | NSIS; unsigned, SmartScreen may warn |
+| Linux x64 | `Metona.Ollama.v0.18.6-x86_64.AppImage` | Portable; `chmod +x` then run |
+| Linux x64 | `metona-ollama_0.18.6_amd64.deb` | Debian / Ubuntu |
+| macOS x64 | `Metona.Ollama.v0.18.6-mac-x64.zip` | Unsigned, not notarized |
+| macOS arm64 | `Metona.Ollama.v0.18.6-mac-arm64.zip` | Apple Silicon |
 
 Each release includes `SHA256SUMS.txt`. On macOS, if Gatekeeper blocks the app:
 
@@ -251,8 +253,8 @@ Stack: Electron 45 · TypeScript 6.0 · Vite 8 · Vitest 5 · `node:sqlite` · z
 ## Release
 
 ```bash
-git tag v0.18.5
-git push origin v0.18.5
+git tag v0.18.6
+git push origin v0.18.6
 ```
 
 GitHub Actions builds Windows / Linux / macOS artifacts, writes `SHA256SUMS.txt`, and creates the release.

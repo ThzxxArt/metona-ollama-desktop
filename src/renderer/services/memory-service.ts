@@ -657,6 +657,23 @@ async function semanticScores(
   return scores;
 }
 
+/**
+ * 获取全局生效的 rule/preference 记忆（不依赖查询词）。
+ * 用于图片-only 消息等没有文本查询、但仍需注入行为规则的场景。
+ */
+export async function getGlobalMemories(limit = 6): Promise<MemorySearchResult[]> {
+  try {
+    const entries = await loadAllEntries();
+    return entries
+      .filter((entry) => entry.type === 'rule' || entry.type === 'preference')
+      .sort((a, b) => b.importance - a.importance)
+      .slice(0, limit)
+      .map((entry) => ({ ...entry, score: 100 + entry.importance }));
+  } catch {
+    return [];
+  }
+}
+
 /** 搜索记忆（读取缓存 → 关键词/IDF + 语义混合 → 更新访问计数并调度延迟写回） */
 export async function search(query: string, limit = 0): Promise<MemorySearchResult[]> {
   try {
@@ -1167,6 +1184,16 @@ export function applyTTLDecay(entries: MemoryEntry[]): { decayed: MemoryEntry[];
       }
       // 高重要性的 fact 永久保留
       if (entry.importance >= 8) return true;
+
+      // 衰减公式：每 30 天 importance - 1（仅对 importance < 8 且未受访问保护的条目）
+      if (!accessProtected && ageDays >= 30) {
+        const steps = Math.floor(ageDays / 30);
+        const nextImportance = Math.max(1, entry.importance - steps);
+        if (nextImportance < entry.importance) {
+          entry.importance = nextImportance;
+          changed = true;
+        }
+      }
       return true;
     }
 
@@ -1194,7 +1221,7 @@ async function maybeRunTTLDecay(): Promise<void> {
     if (entries.length === 0) return;
 
     const { decayed, removed, changed } = applyTTLDecay(entries);
-    if (changed && removed > 0) {
+    if (changed) {
       await persistEntries(decayed, 'TTL 衰减清理');
       logMemory('TTL 衰减', `已持久化: 移除 ${removed} 条，剩余 ${decayed.length} 条`);
     }

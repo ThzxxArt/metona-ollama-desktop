@@ -46,6 +46,7 @@ export function registerOllamaIPC(): void {
   handleTrusted('ollama:config:set', (_event, patch: unknown) => {
     const parsed = parseArgs(connectionPatchSchema, patch ?? {});
     saveOllamaSettings(parsed);
+    client.invalidateModelsCache();
     return getOllamaConnectionView();
   });
 

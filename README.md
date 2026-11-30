@@ -62,6 +62,8 @@
 > **0.18.4** 移除模型名硬编码；Think `max` 原样传给 OpenAI 兼容服务；输出 Token 参数在服务端要求时自动从 `max_tokens` 回退到 `max_completion_tokens`。
 >
 > **0.18.5** 全量根治 Agent 中止/重试/会话竞态、命令与路径安全边界、SSRF 与归档穿越、第三方结构化输出与流式 usage、备份完整性与未来版本数据库保护、响应式布局与可访问性。无需迁移数据库，可直接覆盖 0.18.4。
+>
+> **0.18.6** 完成 0.18.5 遗留 P2：记忆 TTL importance 衰减、图片-only 全局记忆注入、Token 轮次跳过压缩摘要、工具执行 trace 审计、启动 `/models` 请求合并、模型能力探测并发缓存，并移除失效的语义工具过滤层。可直接覆盖 0.18.5。
 
 ## 界面预览
 
@@ -85,11 +87,11 @@
 
 | 平台 | 产物 | 说明 |
 |---|---|---|
-| Windows x64 | `Metona.Ollama.Setup.v0.18.5.exe` | NSIS 安装包；未签名，SmartScreen 可能提示 |
-| Linux x64 | `Metona.Ollama.v0.18.5-x86_64.AppImage` | 免安装，`chmod +x` 后运行 |
-| Linux x64 | `metona-ollama_0.18.5_amd64.deb` | Debian / Ubuntu 安装包 |
-| macOS x64 | `Metona.Ollama.v0.18.5-mac-x64.zip` | 未签名、未公证 |
-| macOS arm64 | `Metona.Ollama.v0.18.5-mac-arm64.zip` | Apple Silicon |
+| Windows x64 | `Metona.Ollama.Setup.v0.18.6.exe` | NSIS 安装包；未签名，SmartScreen 可能提示 |
+| Linux x64 | `Metona.Ollama.v0.18.6-x86_64.AppImage` | 免安装，`chmod +x` 后运行 |
+| Linux x64 | `metona-ollama_0.18.6_amd64.deb` | Debian / Ubuntu 安装包 |
+| macOS x64 | `Metona.Ollama.v0.18.6-mac-x64.zip` | 未签名、未公证 |
+| macOS arm64 | `Metona.Ollama.v0.18.6-mac-arm64.zip` | Apple Silicon |
 
 每个 Release 附带 `SHA256SUMS.txt`。macOS 首次打开如被拦截，可在“系统设置 → 隐私与安全性”中允许，或执行：
 
@@ -266,8 +268,8 @@ npm start
 ## 发布
 
 ```bash
-git tag v0.18.5
-git push origin v0.18.5
+git tag v0.18.6
+git push origin v0.18.6
 ```
 
 GitHub Actions 会构建 Windows / Linux / macOS 产物，生成 `SHA256SUMS.txt` 并创建 Release。发布流程见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#发布)。
