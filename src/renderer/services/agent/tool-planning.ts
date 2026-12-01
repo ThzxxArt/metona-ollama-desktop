@@ -316,6 +316,46 @@ export function validateToolArgsQuick(toolName: string, args: Record<string, unk
 const MAX_TOOL_CACHE_SIZE = 100;
 const toolResultCache = new Map<string, { result: ToolResult; timestamp: number }>();
 
+/** 会被工作区写操作影响的缓存工具。 */
+const PATH_CACHE_TOOLS = new Set(['read_file', 'list_directory', 'search_files', 'diff', 'git']);
+
+const WORKSPACE_MUTATING_TOOLS = new Set([
+  'write_file',
+  'edit_file',
+  'delete_file',
+  'file_transfer',
+  'download_file',
+  'compress',
+  'run_command',
+]);
+
+/**
+ * 该工具成功后是否可能改变工作区内容。
+ * git 的 status/diff/log 是只读动作，不触发失效。
+ */
+export function affectsWorkspace(toolName: string, args: Record<string, unknown>): boolean {
+  if (WORKSPACE_MUTATING_TOOLS.has(toolName)) return true;
+  if (toolName === 'git') {
+    const action = String(args?.action || '').toLowerCase();
+    return !['status', 'diff', 'log'].includes(action);
+  }
+  return false;
+}
+
+/** 工作区变化后清理路径相关缓存，避免写后读到旧内容。返回清理条数。 */
+export function invalidatePathCaches(): number {
+  let removed = 0;
+  for (const key of toolResultCache.keys()) {
+    const sep = key.indexOf('::');
+    const toolName = sep >= 0 ? key.slice(0, sep) : key;
+    if (PATH_CACHE_TOOLS.has(toolName)) {
+      toolResultCache.delete(key);
+      removed++;
+    }
+  }
+  return removed;
+}
+
 export function setToolCache(key: string, entry: { result: ToolResult; timestamp: number }): void {
   if (toolResultCache.has(key)) toolResultCache.delete(key);
   toolResultCache.set(key, entry);

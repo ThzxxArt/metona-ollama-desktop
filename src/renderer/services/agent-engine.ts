@@ -79,6 +79,8 @@ import {
   isDuplicateCall,
   clearToolCache,
   deleteToolCache,
+  affectsWorkspace,
+  invalidatePathCaches,
 } from './agent/tool-planning.js';
 
 export { pathsConflict, validateToolArgsQuick } from './agent/tool-planning.js';
@@ -443,6 +445,16 @@ async function handleExecuting(
 
     for (const [record, cacheKey] of results) {
       ctx.allToolRecords.push(record);
+
+      // 工作区写操作后清理路径相关缓存，避免后续 read_file/list/search/diff 命中旧内容。
+      // 失败也可能留下部分写入，因此除 cancelled 外都失效。
+      if (record.status !== 'cancelled' && affectsWorkspace(record.name, record.arguments)) {
+        const removed = invalidatePathCaches();
+        if (removed > 0) {
+          logInfo(`工具缓存失效: ${record.name} 修改工作区，清理 ${removed} 条路径缓存`);
+        }
+      }
+
       // R88: 为工具结果添加元数据提示（token 估算）
       const formattedResult = addResultMetadata(formatToolResultForModel(record.name, record.result!));
       // R92: 工具结果格式标准化 — 添加统一头信息（工具名、状态、耗时、结果大小）

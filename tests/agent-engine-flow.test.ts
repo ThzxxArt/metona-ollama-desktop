@@ -785,6 +785,52 @@ describe('runAgentLoop 补充分支', () => {
     expect(hoisted.executeTool).toHaveBeenCalledWith('read_file', { path: 'expired.txt' });
   });
 
+  it('工作区写操作后清理路径缓存，写后读不命中旧缓存', async () => {
+    let call = 0;
+    const chatStream = vi.fn(async (_params: any, onChunk: any) => {
+      call++;
+      if (call === 1) {
+        setToolCache(getToolCacheKey('read_file', { path: 'a.txt' }), {
+          result: { success: true, content: 'stale' },
+          timestamp: Date.now(),
+        });
+        onChunk(toolChunk('write_file', { path: 'a.txt', content: 'fresh' }));
+      } else if (call === 2) {
+        onChunk(toolChunk('read_file', { path: 'a.txt' }));
+      } else {
+        onChunk(finalChunk('done'));
+      }
+    });
+    state.set(KEYS.API, makeApi(chatStream));
+    await runAgentLoop('write then read', [], [], makeCallbacks());
+    expect(hoisted.executeTool).toHaveBeenCalledWith('read_file', { path: 'a.txt' });
+  });
+
+  it('写操作失败也清理路径缓存，避免读到部分写入前的旧内容', async () => {
+    hoisted.executeTool.mockImplementation(async (name: string) => {
+      if (name === 'write_file') return { success: false, error: 'EACCES: permission denied' };
+      return { success: true, content: 'fresh' };
+    });
+    let call = 0;
+    const chatStream = vi.fn(async (_params: any, onChunk: any) => {
+      call++;
+      if (call === 1) {
+        setToolCache(getToolCacheKey('read_file', { path: 'b.txt' }), {
+          result: { success: true, content: 'stale' },
+          timestamp: Date.now(),
+        });
+        onChunk(toolChunk('write_file', { path: 'b.txt', content: 'partial' }));
+      } else if (call === 2) {
+        onChunk(toolChunk('read_file', { path: 'b.txt' }));
+      } else {
+        onChunk(finalChunk('done'));
+      }
+    });
+    state.set(KEYS.API, makeApi(chatStream));
+    await runAgentLoop('failed write then read', [], [], makeCallbacks());
+    expect(hoisted.executeTool).toHaveBeenCalledWith('read_file', { path: 'b.txt' });
+  });
+
   it('沙箱标准化路径后替换工具参数', async () => {
     setWorkspaceDirPath('/ws');
     let call = 0;

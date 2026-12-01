@@ -24,6 +24,8 @@ import {
   isCacheValid,
   getToolCacheKey,
   isDuplicateCall,
+  affectsWorkspace,
+  invalidatePathCaches,
 } from '../src/renderer/services/agent/tool-planning.js';
 import type { ToolCall } from '../src/renderer/types.js';
 
@@ -290,6 +292,58 @@ describe('工具缓存', () => {
     expect(SIDE_EFFECT_TOOLS.has('write_file')).toBe(true);
     expect(SIDE_EFFECT_TOOLS.has('run_command')).toBe(true);
     expect(SIDE_EFFECT_TOOLS.has('read_file')).toBe(false);
+  });
+});
+
+describe('工具缓存失效 — 工作区写操作', () => {
+  it('写操作识别覆盖文件变更、命令与 git 写动作', () => {
+    for (const name of [
+      'write_file',
+      'edit_file',
+      'delete_file',
+      'file_transfer',
+      'download_file',
+      'compress',
+      'run_command',
+    ]) {
+      expect(affectsWorkspace(name, {}), name).toBe(true);
+    }
+    expect(affectsWorkspace('git', { action: 'commit' })).toBe(true);
+    expect(affectsWorkspace('git', { action: 'checkout' })).toBe(true);
+    for (const action of ['status', 'diff', 'log']) {
+      expect(affectsWorkspace('git', { action }), action).toBe(false);
+    }
+    expect(affectsWorkspace('read_file', {})).toBe(false);
+    expect(affectsWorkspace('web_search', {})).toBe(false);
+  });
+
+  it('清理路径缓存，保留网络/记忆/会话缓存', () => {
+    const pathKeys = [
+      getToolCacheKey('read_file', { path: 'a.txt' }),
+      getToolCacheKey('list_directory', { path: '.' }),
+      getToolCacheKey('search_files', { path: '.', query: 'x' }),
+      getToolCacheKey('diff', { mode: 'file_vs_git_head', path1: 'a.txt' }),
+    ];
+    const otherKeys = [
+      getToolCacheKey('web_search', { query: 'x' }),
+      getToolCacheKey('memory', { action: 'list' }),
+      getToolCacheKey('session', { action: 'list' }),
+    ];
+    for (const key of [...pathKeys, ...otherKeys]) {
+      setToolCache(key, { result: { success: true }, timestamp: Date.now() });
+    }
+
+    expect(invalidatePathCaches()).toBe(pathKeys.length);
+    for (const key of pathKeys) expect(getToolCache(key)).toBeUndefined();
+    for (const key of otherKeys) expect(getToolCache(key)).toBeDefined();
+  });
+
+  it('没有路径缓存时清理返回 0', () => {
+    setToolCache(getToolCacheKey('web_search', { query: 'x' }), {
+      result: { success: true },
+      timestamp: Date.now(),
+    });
+    expect(invalidatePathCaches()).toBe(0);
   });
 });
 

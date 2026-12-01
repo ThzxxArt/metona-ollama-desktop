@@ -1,4 +1,4 @@
-# 测试指南（0.18.12）
+# 测试指南（0.18.13）
 
 ## 1. 分层
 
@@ -11,6 +11,7 @@
 | 回归 | IPC 发送方校验覆盖全部通道                                                                                              | `tests/ipc-trust.test.ts`                                 |
 | 回归 | SQLite upsert 不级联删除子表                                                                                            | `tests/db-safety.test.ts`                                 |
 | 回归 | Harness 上下文预算、验证与重复失败恢复                                                                                  | `tests/agent-harness-budget.test.ts`、`tests/agent-harness-policy.test.ts` |
+| 回归 | 工具缓存失效：工作区写操作后清理 read/list/search/diff                                                                  | `tests/agent-tool-planning.test.ts`、`tests/agent-engine-flow.test.ts`    |
 | E2E  | Playwright Electron：设置、连接、工具面板                                                                               | `tests/e2e/*.spec.ts`                                     |
 
 ## 2. 常用命令
@@ -36,10 +37,10 @@ xvfb-run -a npm run test:e2e
 
 - 测试文件：92
 - E2E 文件：2（`tests/e2e/app.spec.ts` 与 `tests/e2e/layout.spec.ts`）
-- 通过：2012（2 skipped，均为平台条件跳过）
+- 通过：2017（2 skipped，均为平台条件跳过）
 - 跳过：2
-- 单元覆盖率（全仓 `src/**/*.ts`）：statements 94.30% / branches 85.52% / functions 94.76% / lines 95.53%
-- E2E 合并后覆盖率：statements 97.81% / branches 86.66% / functions 95.42% / lines 98.11%
+- 单元覆盖率（全仓 `src/**/*.ts`）：statements 94.32% / branches 85.53% / functions 94.77% / lines 95.54%
+- E2E 合并后覆盖率：statements 97.82% / branches 86.67% / functions 95.43% / lines 98.12%
 
 ## 4. 覆盖率门槛
 
