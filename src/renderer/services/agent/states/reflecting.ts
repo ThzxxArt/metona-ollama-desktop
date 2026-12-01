@@ -10,7 +10,7 @@ import { executeHooks } from '../../hooks.js';
 import { isAborted, scheduleMemoryExtraction } from '../runtime.js';
 import { S, transition } from '../state.js';
 import { makeStats } from '../stats.js';
-import { needsVerification, VERIFICATION_NUDGE } from '../harness-policy.js';
+import { needsVerification, VERIFICATION_NUDGE, findRepeatedFailure, buildFailureNudge } from '../harness-policy.js';
 import type { AgentCallbacks } from '../types.js';
 
 export async function handleReflecting(
@@ -24,6 +24,17 @@ export async function handleReflecting(
     logWarn('ReAct Agent Loop 达到最大迭代次数限制');
     callbacks.onDone(ctx.content || '（达到最大工具调用次数限制）', ctx.allToolRecords, makeStats(ctx));
     transition(ctx, S.TERMINATED);
+    return;
+  }
+
+  // Harness：相同工具 + 相同参数连续失败，只提醒一次。
+  // 必须在 toolCalls 分支之前检查，否则模型持续调用失败工具时永远不会触发。
+  const repeatedFailure = ctx.failureNudged ? null : findRepeatedFailure(ctx.allToolRecords);
+  if (repeatedFailure) {
+    ctx.failureNudged = true;
+    ctx.messages.push({ role: 'user', content: buildFailureNudge(repeatedFailure), ephemeral: true });
+    logWarn(`工具连续失败 ${repeatedFailure.count} 次，注入一次 Harness 恢复提示`, repeatedFailure.name);
+    transition(ctx, S.THINKING);
     return;
   }
 

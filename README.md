@@ -74,6 +74,8 @@
 > **0.18.10** 补齐 Harness 运行时验证闭环：修改/命令执行后没有成功验证时只提醒一次，要求先读文件/diff/测试确认再结束。可直接覆盖 0.18.9。
 >
 > **0.18.11** 治理 Harness 上下文预算：工具消息上限、截断阈值与归档/诊断/检查点周期集中到 `harness-budget`，并修复工具消息裁剪后仍沿用旧压力快照的问题。可直接覆盖 0.18.10。
+>
+> **0.18.12** 补齐 Harness 失败恢复闭环：相同工具 + 相同参数连续失败 2 次后只提醒一次，要求换参数/换方案或说明阻塞。可直接覆盖 0.18.11。
 
 ## 界面预览
 
@@ -97,11 +99,11 @@
 
 | 平台 | 产物 | 说明 |
 |---|---|---|
-| Windows x64 | `Metona.Ollama.Setup.v0.18.11.exe` | NSIS 安装包；未签名，SmartScreen 可能提示 |
-| Linux x64 | `Metona.Ollama.v0.18.11-x86_64.AppImage` | 免安装，`chmod +x` 后运行 |
-| Linux x64 | `metona-ollama_0.18.11_amd64.deb` | Debian / Ubuntu 安装包 |
-| macOS x64 | `Metona.Ollama.v0.18.11-mac-x64.zip` | 未签名、未公证 |
-| macOS arm64 | `Metona.Ollama.v0.18.11-mac-arm64.zip` | Apple Silicon |
+| Windows x64 | `Metona.Ollama.Setup.v0.18.12.exe` | NSIS 安装包；未签名，SmartScreen 可能提示 |
+| Linux x64 | `Metona.Ollama.v0.18.12-x86_64.AppImage` | 免安装，`chmod +x` 后运行 |
+| Linux x64 | `metona-ollama_0.18.12_amd64.deb` | Debian / Ubuntu 安装包 |
+| macOS x64 | `Metona.Ollama.v0.18.12-mac-x64.zip` | 未签名、未公证 |
+| macOS arm64 | `Metona.Ollama.v0.18.12-mac-arm64.zip` | Apple Silicon |
 
 每个 Release 附带 `SHA256SUMS.txt`。macOS 首次打开如被拦截，可在“系统设置 → 隐私与安全性”中允许，或执行：
 
@@ -278,8 +280,8 @@ npm start
 ## 发布
 
 ```bash
-git tag v0.18.11
-git push origin v0.18.11
+git tag v0.18.12
+git push origin v0.18.12
 ```
 
 GitHub Actions 会构建 Windows / Linux / macOS 产物，生成 `SHA256SUMS.txt` 并创建 Release。发布流程见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#发布)。

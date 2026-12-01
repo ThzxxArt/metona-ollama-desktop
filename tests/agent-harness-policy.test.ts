@@ -3,6 +3,9 @@ import {
   isMutatingRecord,
   isVerificationRecord,
   needsVerification,
+  findRepeatedFailure,
+  buildFailureNudge,
+  REPEATED_FAILURE_THRESHOLD,
 } from '../src/renderer/services/agent/harness-policy.js';
 import type { ToolCallRecord } from '../src/renderer/types.js';
 
@@ -10,8 +13,15 @@ function record(
   name: string,
   args: Record<string, unknown> = {},
   status: ToolCallRecord['status'] = 'success',
+  error?: string,
 ): ToolCallRecord {
-  return { name, arguments: args, result: { success: status === 'success' }, status, timestamp: 1 };
+  return {
+    name,
+    arguments: args,
+    result: status === 'success' ? { success: true } : { success: false, error },
+    status,
+    timestamp: 1,
+  };
 }
 
 describe('harness-policy — 修改与验证识别', () => {
@@ -85,5 +95,70 @@ describe('harness-policy — 验证缺口判定', () => {
     expect(needsVerification([record('write_file', { path: 'a' }), record('read_file', { path: 'a' }, 'error')])).toBe(
       true,
     );
+  });
+});
+
+describe('harness-policy — 重复失败判定', () => {
+  const failedRead = (path = 'a') => record('read_file', { path }, 'error', 'ENOENT: no such file');
+
+  it('默认阈值为 2', () => {
+    expect(REPEATED_FAILURE_THRESHOLD).toBe(2);
+  });
+
+  it('相同工具相同参数连续失败两次时返回摘要', () => {
+    const result = findRepeatedFailure([failedRead(), failedRead()]);
+    expect(result).toMatchObject({ name: 'read_file', count: 2, error: 'ENOENT: no such file' });
+  });
+
+  it('只失败一次不触发', () => {
+    expect(findRepeatedFailure([failedRead()])).toBeNull();
+    expect(findRepeatedFailure([])).toBeNull();
+  });
+
+  it('成功后清零，失败→成功→失败不算连续', () => {
+    expect(findRepeatedFailure([failedRead(), record('read_file', { path: 'a' }), failedRead()])).toBeNull();
+  });
+
+  it('达到阈值后成功会清零，不返回过期失败', () => {
+    expect(findRepeatedFailure([failedRead(), failedRead(), record('read_file', { path: 'a' })])).toBeNull();
+    expect(
+      findRepeatedFailure([failedRead(), failedRead(), record('read_file', { path: 'a' }), failedRead(), failedRead()]),
+    ).toMatchObject({ count: 2 });
+  });
+
+  it('不同参数或不同工具不合并', () => {
+    expect(findRepeatedFailure([failedRead('a'), failedRead('b')])).toBeNull();
+    expect(
+      findRepeatedFailure([
+        record('read_file', { path: 'a' }, 'error', 'x'),
+        record('list_directory', { path: 'a' }, 'error', 'x'),
+      ]),
+    ).toBeNull();
+  });
+
+  it('cancelled 与 success 不计入失败', () => {
+    expect(
+      findRepeatedFailure([
+        record('run_command', { command: 'rm -rf build' }, 'cancelled'),
+        record('run_command', { command: 'rm -rf build' }, 'cancelled'),
+      ]),
+    ).toBeNull();
+    expect(
+      findRepeatedFailure([record('read_file', { path: 'a' }), record('read_file', { path: 'a' }, 'error', 'x')]),
+    ).toBeNull();
+  });
+
+  it('阈值可覆盖为 3', () => {
+    expect(findRepeatedFailure([failedRead(), failedRead()], 3)).toBeNull();
+    expect(findRepeatedFailure([failedRead(), failedRead(), failedRead()], 3)).toMatchObject({ count: 3 });
+  });
+
+  it('恢复提示包含工具名、失败次数与最后错误', () => {
+    const nudge = buildFailureNudge({ name: 'read_file', count: 2, error: 'ENOENT' });
+    expect(nudge).toContain('[Harness 失败恢复]');
+    expect(nudge).toContain('read_file');
+    expect(nudge).toContain('2 次');
+    expect(nudge).toContain('ENOENT');
+    expect(nudge).toContain('不要原样重试');
   });
 });

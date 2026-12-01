@@ -431,6 +431,8 @@ export interface LoopContext {
   emptyResponseNudged?: boolean;
   /** 0.18.10：修改后未验证只提醒一次 */
   verificationNudged?: boolean;
+  /** 0.18.12：相同调用连续失败只提醒一次 */
+  failureNudged?: boolean;
 }
 
 /** System Prompt 分区（支持 LLM Prefix Caching） */

@@ -671,6 +671,77 @@ describe('handleReflecting', () => {
     expect(cb.onDone).not.toHaveBeenCalled();
   });
 
+  it('相同调用连续失败时注入一次 Harness 恢复提示', async () => {
+    const failed = {
+      name: 'read_file',
+      arguments: { path: 'missing.txt' },
+      result: { success: false, error: 'ENOENT: no such file' },
+      status: 'error' as const,
+      timestamp: 1,
+    };
+    const ctx = makeCtx({
+      state: S.REFLECTING,
+      toolCalls: [{ type: 'function', function: { name: 'read_file', arguments: { path: 'missing.txt' } } }],
+      allToolRecords: [failed, { ...failed, timestamp: 2 }],
+    });
+    const cb = callbacks();
+    await handleReflecting(ctx, cb, null);
+    expect(ctx.state).toBe(S.THINKING);
+    expect(ctx.failureNudged).toBe(true);
+    expect(ctx.messages.at(-1)?.ephemeral).toBe(true);
+    expect(ctx.messages.at(-1)?.content).toContain('[Harness 失败恢复]');
+    expect(cb.onDone).not.toHaveBeenCalled();
+  });
+
+  it('失败提示只注入一次，之后正常结束', async () => {
+    const failed = {
+      name: 'read_file',
+      arguments: { path: 'missing.txt' },
+      result: { success: false, error: 'ENOENT' },
+      status: 'error' as const,
+      timestamp: 1,
+    };
+    const ctx = makeCtx({
+      state: S.REFLECTING,
+      content: '已说明阻塞',
+      failureNudged: true,
+      allToolRecords: [failed, { ...failed, timestamp: 2 }],
+    });
+    const cb = callbacks();
+    await handleReflecting(ctx, cb, null);
+    expect(ctx.state).toBe(S.TERMINATED);
+    expect(cb.onDone).toHaveBeenCalled();
+  });
+
+  it('失败后成功重试不算连续失败', async () => {
+    const failed = {
+      name: 'read_file',
+      arguments: { path: 'a.txt' },
+      result: { success: false, error: 'timeout' },
+      status: 'error' as const,
+      timestamp: 1,
+    };
+    const ctx = makeCtx({
+      state: S.REFLECTING,
+      content: '已读取',
+      allToolRecords: [
+        failed,
+        {
+          name: 'read_file',
+          arguments: { path: 'a.txt' },
+          result: { success: true },
+          status: 'success',
+          timestamp: 2,
+        },
+      ],
+    });
+    const cb = callbacks();
+    await handleReflecting(ctx, cb, null);
+    expect(ctx.state).toBe(S.TERMINATED);
+    expect(ctx.failureNudged).toBeUndefined();
+    expect(cb.onDone).toHaveBeenCalled();
+  });
+
   it('空响应只注入一次 Harness 继续提示', async () => {
     const ctx = makeCtx({ state: S.REFLECTING, content: '' });
     await handleReflecting(ctx, callbacks(), null);
