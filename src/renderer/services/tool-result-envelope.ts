@@ -12,9 +12,15 @@ export function escapeToolResultBoundaries(text: string): string {
   return text.replace(BOUNDARY_RE, (_match, kind: string) => `[[TOOL_RESULT_${kind.toUpperCase()}_ESCAPED]]`);
 }
 
+/** 工具名来自内置工具或 MCP 服务器；清理会破坏 name 属性的字符。 */
+function sanitizeEnvelopeName(toolName: string): string {
+  const safe = toolName.replace(/["'<>\s]/g, '_').slice(0, 120);
+  return safe || 'unknown';
+}
+
 export function buildToolResultEnvelope(toolName: string, payload: unknown, header?: string): string {
   const raw = typeof payload === 'string' ? payload : (JSON.stringify(payload) ?? String(payload));
   const body = escapeToolResultBoundaries(raw);
   const head = header ? `${header}\n` : '';
-  return `<<<TOOL_RESULT_START name="${toolName}">>>\n${head}${body}\n<<<TOOL_RESULT_END>>>`;
+  return `<<<TOOL_RESULT_START name="${sanitizeEnvelopeName(toolName)}">>>\n${head}${body}\n<<<TOOL_RESULT_END>>>`;
 }

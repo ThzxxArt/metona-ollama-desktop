@@ -1,4 +1,4 @@
-# 测试指南（0.18.28）
+# 测试指南（0.18.29）
 
 ## 1. 分层
 
@@ -27,6 +27,7 @@
 | 回归 | 度量备份恢复保留工具调用明细                                                                                              | `tests/agent-services.test.ts`                            |
 | 回归 | 会话摘要/检查点使用当前用户目标                                                                                           | `tests/agent-engine-flow.test.ts`                         |
 | 回归 | 会话读取容忍损坏的 images/tool_calls JSON                                                                                 | `tests/renderer-chat-db.test.ts`                          |
+| 回归 | 工具信封名称清理引号/换行/尖括号                                                                                          | `tests/tool-result-envelope.test.ts`                      |
 | E2E  | Playwright Electron：设置、连接、工具面板                                                                               | `tests/e2e/*.spec.ts`                                     |
 
 ## 2. 常用命令
@@ -52,10 +53,10 @@ xvfb-run -a npm run test:e2e
 
 - 测试文件：94
 - E2E 文件：2（`tests/e2e/app.spec.ts` 与 `tests/e2e/layout.spec.ts`）
-- 通过：2054（2 skipped，均为平台条件跳过）
+- 通过：2055（2 skipped，均为平台条件跳过）
 - 跳过：2
-- 单元覆盖率（全仓 `src/**/*.ts`）：statements 94.28% / branches 85.49% / functions 94.77% / lines 95.52%
-- E2E 合并后覆盖率：statements 97.80% / branches 86.62% / functions 95.42% / lines 98.11%
+- 单元覆盖率（全仓 `src/**/*.ts`）：statements 94.29% / branches 85.48% / functions 94.77% / lines 95.52%
+- E2E 合并后覆盖率：statements 97.80% / branches 86.61% / functions 95.43% / lines 98.11%
 
 ## 4. 覆盖率门槛
 
