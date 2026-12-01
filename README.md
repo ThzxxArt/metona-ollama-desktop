@@ -68,6 +68,8 @@
 > **0.18.7** 修复安全传输层未解压 gzip/deflate/br 导致 SearXNG JSON 与网页抓取乱码的问题，并按响应 charset 解码 GBK/Big5 等页面。可直接覆盖 0.18.6。
 >
 > **0.18.8** 修复 SearXNG 在 `language=zh-CN` 等窄过滤下返回空结果的问题：默认语言改为自动检测，空结果自动放宽语言/引擎/时间过滤重试一次。可直接覆盖 0.18.7。
+>
+> **0.18.9** 按 Harness 概念统一重构 Agent Loop 与内置提示词：新增 Harness 执行协议、运行时状态、统一安全边界，集中压缩/记忆/子代理提示词，空响应只补一次继续提示，并重写 SOUL 行为准则。可直接覆盖 0.18.8。
 
 ## 界面预览
 
@@ -91,11 +93,11 @@
 
 | 平台 | 产物 | 说明 |
 |---|---|---|
-| Windows x64 | `Metona.Ollama.Setup.v0.18.8.exe` | NSIS 安装包；未签名，SmartScreen 可能提示 |
-| Linux x64 | `Metona.Ollama.v0.18.8-x86_64.AppImage` | 免安装，`chmod +x` 后运行 |
-| Linux x64 | `metona-ollama_0.18.8_amd64.deb` | Debian / Ubuntu 安装包 |
-| macOS x64 | `Metona.Ollama.v0.18.8-mac-x64.zip` | 未签名、未公证 |
-| macOS arm64 | `Metona.Ollama.v0.18.8-mac-arm64.zip` | Apple Silicon |
+| Windows x64 | `Metona.Ollama.Setup.v0.18.9.exe` | NSIS 安装包；未签名，SmartScreen 可能提示 |
+| Linux x64 | `Metona.Ollama.v0.18.9-x86_64.AppImage` | 免安装，`chmod +x` 后运行 |
+| Linux x64 | `metona-ollama_0.18.9_amd64.deb` | Debian / Ubuntu 安装包 |
+| macOS x64 | `Metona.Ollama.v0.18.9-mac-x64.zip` | 未签名、未公证 |
+| macOS arm64 | `Metona.Ollama.v0.18.9-mac-arm64.zip` | Apple Silicon |
 
 每个 Release 附带 `SHA256SUMS.txt`。macOS 首次打开如被拦截，可在“系统设置 → 隐私与安全性”中允许，或执行：
 
@@ -272,8 +274,8 @@ npm start
 ## 发布
 
 ```bash
-git tag v0.18.8
-git push origin v0.18.8
+git tag v0.18.9
+git push origin v0.18.9
 ```
 
 GitHub Actions 会构建 Windows / Linux / macOS 产物，生成 `SHA256SUMS.txt` 并创建 Release。发布流程见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#发布)。

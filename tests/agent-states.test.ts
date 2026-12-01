@@ -490,6 +490,8 @@ describe('handleInit', () => {
     expect(ctx.messages[0].role).toBe('system');
     expect(ctx.messages[0].content).toContain('【工作空间】');
     expect(ctx.messages[0].content).toContain('安全规则');
+    expect(ctx.messages[0].content).toContain('[Harness 执行协议]');
+    expect(ctx.messages[0].content).toContain('[运行时状态]');
     expect(ctx.messages[1]).toMatchObject({
       role: 'user',
       content: 'old',
@@ -646,6 +648,15 @@ describe('handleReflecting', () => {
     await handleReflecting(ctx, cb, null);
     expect(ctx.state).toBe(S.THINKING);
     expect(cb.onDone).not.toHaveBeenCalled();
+  });
+
+  it('空响应只注入一次 Harness 继续提示', async () => {
+    const ctx = makeCtx({ state: S.REFLECTING, content: '' });
+    await handleReflecting(ctx, callbacks(), null);
+    expect(ctx.state).toBe(S.THINKING);
+    expect(ctx.emptyResponseNudged).toBe(true);
+    expect(ctx.messages.at(-1)?.ephemeral).toBe(true);
+    expect(ctx.messages.at(-1)?.content).toContain('[Harness]');
   });
 
   it('pre_completion Hook 未通过时仍完成', async () => {

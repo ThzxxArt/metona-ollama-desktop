@@ -18,6 +18,7 @@ import {
   reorderSystemMessagesForPrefixCaching,
 } from './builder.js';
 import type { StructuredSummary } from './types.js';
+import { buildCompressionPrompt } from '../agent/prompt-registry.js';
 
 const COMPRESS_KEEP_HEAD = 5;
 const COMPRESS_KEEP_TAIL = 8;
@@ -128,7 +129,7 @@ export async function compressWithLLM(
         messages: [
           {
             role: 'user',
-            content: `请将以下对话摘要为结构化 JSON。保留关键信息，用中文输出。严格按此 JSON 格式返回（不要输出其他内容）：\n\n{\n  "topics": ["讨论的 2-4 个核心主题"],\n  "decisions": ["已做出的决定（最多 3 条）"],\n  "pendingTasks": ["尚未完成的任务（最多 3 条）"],\n  "constraints": ["发现的约束/规则/偏好（最多 3 条）"],\n  "knowledge": ["跨会话有价值的长期知识点（最多 3 条）"],\n  "toolResults": ["关键工具调用结果摘要（最多 3 条）"]\n}\n\n对话记录：\n${conversationText}`,
+            content: buildCompressionPrompt(conversationText),
           },
         ],
         stream: true,

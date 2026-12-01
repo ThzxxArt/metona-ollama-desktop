@@ -427,6 +427,8 @@ export interface LoopContext {
   emergencyCompressCount: number;
   /** 上下文压缩标记 — 防止同一轮重复触发压缩 */
   compressedThisCycle: boolean;
+  /** 0.18.9：空响应只补一次提示，避免模型空转 */
+  emptyResponseNudged?: boolean;
 }
 
 /** System Prompt 分区（支持 LLM Prefix Caching） */

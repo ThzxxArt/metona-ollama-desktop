@@ -1,4 +1,4 @@
-# 测试指南（0.18.8）
+# 测试指南（0.18.9）
 
 ## 1. 分层
 
@@ -33,12 +33,12 @@ xvfb-run -a npm run test:e2e
 
 ## 3. 当前基线
 
-- 测试文件：89
+- 测试文件：90
 - E2E 文件：2（`tests/e2e/app.spec.ts` 与 `tests/e2e/layout.spec.ts`）
-- 通过：1973（2 skipped，均为平台条件跳过）
+- 通过：1980（2 skipped，均为平台条件跳过）
 - 跳过：2
-- 单元覆盖率（全仓 `src/**/*.ts`）：statements 94.28% / branches 85.50% / functions 94.73% / lines 95.51%
-- E2E 合并后覆盖率：statements 97.80% / branches 86.65% / functions 95.39% / lines 98.10%
+- 单元覆盖率（全仓 `src/**/*.ts`）：statements 94.29% / branches 85.51% / functions 94.74% / lines 95.51%
+- E2E 合并后覆盖率：statements 97.80% / branches 86.66% / functions 95.40% / lines 98.11%
 
 ## 4. 覆盖率门槛
 

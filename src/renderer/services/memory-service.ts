@@ -18,6 +18,7 @@
 import { logInfo, logWarn, logDebug, logMemory } from './log-service.js';
 import { state, KEYS } from '../state/state.js';
 import type { OllamaAPI } from '../api/ollama.js';
+import { buildMemoryExtractionPrompt } from './agent/prompt-registry.js';
 
 // ═══════════════════════════════════════════════════════════════
 // 类型定义
@@ -1302,35 +1303,7 @@ export async function extractAndSaveMemories(
     .map(r => `[用户]: ${(r.user || '').slice(0, 800)}\n[AI]: ${(r.assistant || '').slice(0, 800)}`)
     .join('\n\n');
 
-  const extractPrompt = `分析以下对话，仅提取用户明确陈述的、有长期跨会话价值的个人信息。
-
-${conversationText.slice(0, 5000)}
-
-严格按此 JSON 返回（不要输出其他内容），最多 2 条，宁缺毋滥：
-\`\`\`json
-{
-  "entries": [
-    {"type": "fact", "content": "具体事实（不超过40字）", "importance": 8, "tags": ["关键词1", "关键词2"]}
-  ]
-}
-\`\`\`
-
-提取门槛（极高，必须全部满足）：
-1. 仅提取用户**明确陈述**的个人信息（项目名、技术栈、偏好、习惯），禁止推断
-2. 必须是**跨会话有用**的长期信息，临时需求不提取
-3. 每条内容 ≤40 字，精炼具体
-4. importance 6-10，只有真正重要的才给 6+
-5. tags 2-3 个精确关键词
-6. 禁止自动提取 rule 类型
-
-绝不提取的内容：
-- AI 的回答或建议
-- 泛泛表述（"用户喜欢编程"）
-- 一次性任务描述（"帮我写个函数"）
-- 临时查询或请求
-- 可以从对话上下文轻易推断的信息
-
-如果没有值得长期记忆的内容，返回 {"entries": []}`;
+  const extractPrompt = buildMemoryExtractionPrompt(conversationText);
 
   try {
     // ── 调用 LLM 提取 ──

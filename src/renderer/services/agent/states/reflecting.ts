@@ -31,6 +31,20 @@ export async function handleReflecting(
     return;
   }
 
+  // Harness：模型偶尔返回空内容。补一次明确的继续提示，而不是直接结束。
+  if (!ctx.content.trim() && !ctx.emptyResponseNudged) {
+    ctx.emptyResponseNudged = true;
+    ctx.messages.push({
+      role: 'user',
+      content:
+        '[Harness] 上一轮没有返回可见内容。请根据当前上下文继续：要么调用必要工具，要么给出简洁的最终答复；不要重复空响应。',
+      ephemeral: true,
+    });
+    logWarn('模型空响应，注入一次 Harness 继续提示');
+    transition(ctx, S.THINKING);
+    return;
+  }
+
   try {
     const hookResult = await executeHooks('pre_completion', ctx);
     if (!hookResult.allPassed) {

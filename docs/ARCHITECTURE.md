@@ -1,4 +1,4 @@
-# 架构说明（0.18.8）
+# 架构说明（0.18.9）
 
 ## 1. 分层
 
@@ -94,7 +94,7 @@ Renderer OllamaAPI
 ## 3. 数据库
 
 - `node:sqlite` 同步 API + WAL。
-- 首次启动删除 v0.17.2 `metona.db`，创建全新库；sidecar 标记 `metona-0.18.schema` 防止后续启动误删。
+- 打开前执行版本兼容检查：`user_version = 180` 保留；旧库/未来版本库/损坏库先完整备份再新建，未来版本备份绝不删除。
 - 表：`sessions`、`messages`、`tool_calls`、`settings`、`traces`、`tool_audit`、`memory_embeddings`。
 - `PRAGMA foreign_keys = ON`、`busy_timeout = 5000`。
 - 旧 `sql.js`、`METONA_DB_ENGINE=sqljs`、IndexedDB fallback 全部删除。
@@ -119,6 +119,19 @@ INIT → THINKING → PARSING → EXECUTING → OBSERVING
 - 最大输出 Token：Ollama `options.num_predict`；OpenAI `max_tokens` / `max_completion_tokens`；Anthropic `max_tokens`。
 - 滑动窗口 + LLM 结构化 JSON 摘要。
 - 压缩/记忆提取使用 `format` JSON Schema。
+
+Harness 提示词分层（0.18.9）：
+
+```text
+行为文件（SOUL/AGENTS）
+  → 稳定区：安全边界 → Harness 执行协议 → 环境 → 日期
+  → 动态区：记忆 → 历史摘要 → 工作空间 → 运行时状态
+  → 用户消息
+```
+
+- 所有内置提示词集中在 `agent/prompt-registry.ts`：Harness 协议、压缩、记忆提取、子代理。
+- 稳定区靠前、动态区靠后，扩大 LLM Prefix Caching 复用。
+- 模型空响应时只注入一次 Harness 继续提示，避免空转。
 
 ## 5. 工具系统
 
