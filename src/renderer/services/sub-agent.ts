@@ -179,20 +179,28 @@ export async function executeSubAgent(
 
         const index = (tc as { index?: number }).index;
         const name = tc.function.name;
+        if (name && !toolWhitelist.has(name)) return;
+
+        // OpenAI / Anthropic 适配器按 index 聚合工具调用；同一轮可以有多个同名工具。
+        if (typeof index === 'number') {
+          const existing = toolCalls[index];
+          if (existing) {
+            if (name && !existing.name) existing.name = name;
+            Object.assign(existing.arguments, parsed);
+            return;
+          }
+          if (name) {
+            toolCalls[index] = { name, arguments: parsed };
+            return;
+          }
+        }
+
         if (name) {
-          if (!toolWhitelist.has(name)) return;
-          if (typeof index === 'number' && toolCalls[index] && toolCalls[index].name === name) {
-            Object.assign(toolCalls[index].arguments, parsed);
-            return;
-          }
-          const existing = toolCalls.findIndex((c) => c.name === name);
-          if (existing >= 0) {
-            Object.assign(toolCalls[existing].arguments, parsed);
-            return;
-          }
+          // 无 index 时也按新调用处理，不能按名称合并；同名并行调用是合法场景。
           toolCalls.push({ name, arguments: parsed });
           return;
         }
+
         // 参数分片：合并到最后一个工具调用
         const last = toolCalls[toolCalls.length - 1];
         if (last) Object.assign(last.arguments, parsed);
@@ -264,6 +272,13 @@ export async function executeSubAgent(
       // 无工具调用 → 完成
       if (toolCalls.length === 0) {
         logInfo(`子 Agent 完成`, `${loopCount} 轮, ${content.length} 字`);
+        return { success: true, content, loops: loopCount, duration: Date.now() - startTime };
+      }
+
+      // index 可能稀疏（工具调用按 index 乱序到达），执行前过滤空洞。
+      toolCalls = toolCalls.filter((tc) => Boolean(tc));
+      if (toolCalls.length === 0) {
+        logWarn('子 Agent 未获得有效工具调用', `${loopCount} 轮`);
         return { success: true, content, loops: loopCount, duration: Date.now() - startTime };
       }
 
@@ -389,6 +404,17 @@ export async function executeSubAgent(
     }
     // P1 #3 修复：恢复主 Agent 安全状态
     restoreSafetyState(safetySnapshot);
+  }
+
+  if (subAgentAC.signal.aborted) {
+    logWarn('子 Agent 已中止', `${loopCount} 轮`);
+    return {
+      success: true,
+      content: '子任务执行已中止',
+      loops: loopCount,
+      duration: Date.now() - startTime,
+      partial: true,
+    };
   }
 
   logWarn('子 Agent 达到最大轮次', `${loopCount} 轮`);

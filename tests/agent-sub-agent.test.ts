@@ -322,6 +322,58 @@ describe('子代理工具执行与确认', () => {
     );
     expect(toolMsg!.content).toContain('"error":"nope"');
   });
+
+  it('同一轮多个同名工具调用按 index 分别执行', async () => {
+    let call = 0;
+    const chatStream = vi.fn(async (_params: any, onChunk: any) => {
+      call++;
+      if (call === 1) {
+        onChunk({
+          message: {
+            tool_calls: [
+              { index: 0, function: { name: 'read_file', arguments: { path: '/ws/a.txt' } } },
+              { index: 1, function: { name: 'read_file', arguments: { path: '/ws/b.txt' } } },
+            ],
+          },
+        });
+      } else {
+        onChunk({ message: { content: 'done' } });
+      }
+    });
+    state.set(KEYS.API, makeApi(chatStream));
+    const executeTool = vi.fn(async () => ({ success: true, content: 'ok' }));
+    const result = await executeSubAgent('task', undefined, baseOptions({ executeTool }));
+
+    expect(result).toMatchObject({ success: true, content: 'done', loops: 2 });
+    expect(executeTool).toHaveBeenCalledTimes(2);
+    expect(executeTool).toHaveBeenNthCalledWith(1, 'read_file', { path: '/ws/a.txt' });
+    expect(executeTool).toHaveBeenNthCalledWith(2, 'read_file', { path: '/ws/b.txt' });
+    const secondMessages = (chatStream.mock.calls[1][0] as Record<string, any>).messages as Array<Record<string, any>>;
+    expect(secondMessages.find((m) => m.role === 'assistant')?.tool_calls).toHaveLength(2);
+    expect(secondMessages.filter((m) => m.role === 'tool')).toHaveLength(2);
+  });
+
+  it('稀疏 index 时仍执行有效工具调用', async () => {
+    let call = 0;
+    const chatStream = vi.fn(async (_params: any, onChunk: any) => {
+      call++;
+      if (call === 1) {
+        onChunk({
+          message: {
+            tool_calls: [{ index: 2, function: { name: 'read_file', arguments: { path: '/ws/a.txt' } } }],
+          },
+        });
+      } else {
+        onChunk({ message: { content: 'done' } });
+      }
+    });
+    state.set(KEYS.API, makeApi(chatStream));
+    const executeTool = vi.fn(async () => ({ success: true, content: 'ok' }));
+    const result = await executeSubAgent('task', undefined, baseOptions({ executeTool }));
+
+    expect(result).toMatchObject({ success: true, content: 'done' });
+    expect(executeTool).toHaveBeenCalledWith('read_file', { path: '/ws/a.txt' });
+  });
 });
 
 // ═══════════════════════════════════════════════════════════════
@@ -406,6 +458,29 @@ describe('子代理生命周期', () => {
     mainAC.abort();
     const result = await pending;
     expect(result).toMatchObject({ success: true, content: '子任务执行已中止', partial: true });
+  });
+
+  it('工具执行期间中止返回中止结果而不是最大轮次', async () => {
+    const mainAC = new AbortController();
+    state.set(KEYS.ABORT_CONTROLLER, mainAC);
+    let call = 0;
+    const chatStream = vi.fn(async (_params: any, onChunk: any) => {
+      call++;
+      if (call === 1) {
+        onChunk({ message: { tool_calls: [{ function: { name: 'read_file', arguments: { path: '/ws/a' } } }] } });
+      } else {
+        onChunk({ message: { content: 'should not reach' } });
+      }
+    });
+    state.set(KEYS.API, makeApi(chatStream));
+    const executeTool = vi.fn(async () => {
+      mainAC.abort();
+      return { success: true, content: 'ok' };
+    });
+    const result = await executeSubAgent('task', undefined, baseOptions({ executeTool }));
+
+    expect(result).toMatchObject({ success: true, content: '子任务执行已中止', partial: true, loops: 1 });
+    expect(chatStream).toHaveBeenCalledTimes(1);
   });
 
   it('达到最大轮次返回部分结果', async () => {
