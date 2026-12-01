@@ -323,6 +323,39 @@ describe('子代理工具执行与确认', () => {
     expect(toolMsg!.content).toContain('"error":"nope"');
   });
 
+  it('失败命令保留 stdout/stderr/exitCode 并截断大输出', async () => {
+    let call = 0;
+    const chatStream = vi.fn(async (_params: any, onChunk: any) => {
+      call++;
+      if (call === 1) {
+        onChunk({
+          message: { tool_calls: [{ function: { name: 'run_command', arguments: { command: 'npm test' } } }] },
+        });
+      } else {
+        onChunk({ message: { content: 'recovered' } });
+      }
+    });
+    state.set(KEYS.API, makeApi(chatStream));
+    const executeTool = vi.fn(async () => ({
+      success: false,
+      error: '命令失败',
+      exitCode: 1,
+      stdout: 'out',
+      stderr: 'e'.repeat(20_000),
+    }));
+    const result = await executeSubAgent('task', undefined, baseOptions({ permission: 'full_write', executeTool }));
+
+    expect(result).toMatchObject({ success: true, content: 'recovered' });
+    const toolMsg = ((chatStream.mock.calls[1][0] as Record<string, any>).messages as Array<Record<string, any>>).find(
+      (m) => m.role === 'tool',
+    );
+    expect(toolMsg!.content).toContain('"error":"命令失败"');
+    expect(toolMsg!.content).toContain('"exitCode":1');
+    expect(toolMsg!.content).toContain('"stderr"');
+    expect(toolMsg!.content).toContain('字符已截断');
+    expect(toolMsg!.content.length).toBeLessThan(20_000);
+  });
+
   it('同一轮多个同名工具调用按 index 分别执行', async () => {
     let call = 0;
     const chatStream = vi.fn(async (_params: any, onChunk: any) => {

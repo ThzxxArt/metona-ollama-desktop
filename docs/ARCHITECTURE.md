@@ -1,4 +1,4 @@
-# 架构说明（0.18.21）
+# 架构说明（0.18.22）
 
 ## 1. 分层
 
@@ -150,6 +150,7 @@ Harness 提示词分层（0.18.9）：
 - `spawn_task` 属于副作用工具：工具层超时跟随子代理超时，结果不缓存，成功后清理主 Agent 路径缓存。
 - `limited_write` / `full_write` 的 `spawn_task` 成功后进入 Harness 验证闭环；`readonly` 不触发。
 - 工具消息裁剪按位置精简 `tool_calls`，只删除被裁结果对应的调用，避免孤立 tool 消息。
+- 子代理失败结果保留 `run_command`/`git` 的 stdout/stderr/exitCode，并统一走 8000 字符截断。
 
 ## 5. 工具系统
 

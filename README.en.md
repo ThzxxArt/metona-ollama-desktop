@@ -92,6 +92,8 @@
 > **0.18.20** closes sub-agent write verification: a successful spawn_task with limited_write/full_write enters the Harness verification loop, while readonly sub-agents do not trigger it. Upgrades in place from 0.18.19.
 >
 > **0.18.21** fixes tool-message pruning pairing: when only some results are pruned, only the matching tool_calls are removed, so no orphan tool messages remain. Upgrades in place from 0.18.20.
+>
+> **0.18.22** improves sub-agent failure output: failed run_command/git keep stdout/stderr/exitCode and share the 8000-char truncation path. Upgrades in place from 0.18.21.
 
 ## Screenshots
 
@@ -115,11 +117,11 @@ Get the latest packages from [Releases](https://github.com/ThzxxArt/metona-ollam
 
 | Platform | Artifact | Notes |
 |---|---|---|
-| Windows x64 | `Metona.Ollama.Setup.v0.18.21.exe` | NSIS; unsigned, SmartScreen may warn |
-| Linux x64 | `Metona.Ollama.v0.18.21-x86_64.AppImage` | Portable; `chmod +x` then run |
-| Linux x64 | `metona-ollama_0.18.21_amd64.deb` | Debian / Ubuntu |
-| macOS x64 | `Metona.Ollama.v0.18.21-mac-x64.zip` | Unsigned, not notarized |
-| macOS arm64 | `Metona.Ollama.v0.18.21-mac-arm64.zip` | Apple Silicon |
+| Windows x64 | `Metona.Ollama.Setup.v0.18.22.exe` | NSIS; unsigned, SmartScreen may warn |
+| Linux x64 | `Metona.Ollama.v0.18.22-x86_64.AppImage` | Portable; `chmod +x` then run |
+| Linux x64 | `metona-ollama_0.18.22_amd64.deb` | Debian / Ubuntu |
+| macOS x64 | `Metona.Ollama.v0.18.22-mac-x64.zip` | Unsigned, not notarized |
+| macOS arm64 | `Metona.Ollama.v0.18.22-mac-arm64.zip` | Apple Silicon |
 
 Each release includes `SHA256SUMS.txt`. On macOS, if Gatekeeper blocks the app:
 
@@ -283,8 +285,8 @@ Stack: Electron 45 · TypeScript 6.0 · Vite 8 · Vitest 5 · `node:sqlite` · z
 ## Release
 
 ```bash
-git tag v0.18.21
-git push origin v0.18.21
+git tag v0.18.22
+git push origin v0.18.22
 ```
 
 GitHub Actions builds Windows / Linux / macOS artifacts, writes `SHA256SUMS.txt`, and creates the release.

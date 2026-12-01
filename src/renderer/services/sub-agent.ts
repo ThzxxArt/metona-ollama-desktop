@@ -420,8 +420,27 @@ export async function executeSubAgent(
 
 /** 格式化工具结果给子代理（超长结果智能截断，防止上下文溢出） */
 function formatResult(name: string, r: ToolResult): string {
-  if (!r.success) return JSON.stringify({ success: false, error: r.error });
-  let str = JSON.stringify(r);
+  let str: string;
+  if (!r.success) {
+    // 命令/Git 失败必须保留 stdout/stderr/exitCode，否则子代理看不到编译或测试错误。
+    const failure =
+      name === 'run_command' || name === 'git'
+        ? {
+            success: false,
+            error: r.error || '工具执行失败',
+            exitCode: r.exitCode,
+            stdout: r.stdout,
+            stderr: r.stderr,
+            command: r.command,
+            cwd: r.cwd,
+            duration: r.duration,
+          }
+        : { success: false, error: r.error || '工具执行失败' };
+    str = JSON.stringify(failure);
+  } else {
+    str = JSON.stringify(r);
+  }
+
   if (str.length > SUB_AGENT_MAX_RESULT_LEN) {
     // 智能截断：保留 JSON 结构边界
     const boundary = str.lastIndexOf('}', SUB_AGENT_MAX_RESULT_LEN);
