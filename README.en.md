@@ -102,6 +102,8 @@
 > **0.18.25** unifies the metrics history cap: memory, localStorage, and backup restore keep only the latest 100 entries, and repeated load calls no longer duplicate entries. Upgrades in place from 0.18.24.
 >
 > **0.18.26** fixes metrics backup restore: tool call names, status, and duration are preserved, so the tool heatmap and success rate no longer lose data. Upgrades in place from 0.18.25.
+>
+> **0.18.27** fixes session-goal tracking: runAgentLoop records the current user goal, so summaries and checkpoints no longer reuse the first historical user message. Upgrades in place from 0.18.26.
 
 ## Screenshots
 
@@ -125,11 +127,11 @@ Get the latest packages from [Releases](https://github.com/ThzxxArt/metona-ollam
 
 | Platform | Artifact | Notes |
 |---|---|---|
-| Windows x64 | `Metona.Ollama.Setup.v0.18.26.exe` | NSIS; unsigned, SmartScreen may warn |
-| Linux x64 | `Metona.Ollama.v0.18.26-x86_64.AppImage` | Portable; `chmod +x` then run |
-| Linux x64 | `metona-ollama_0.18.26_amd64.deb` | Debian / Ubuntu |
-| macOS x64 | `Metona.Ollama.v0.18.26-mac-x64.zip` | Unsigned, not notarized |
-| macOS arm64 | `Metona.Ollama.v0.18.26-mac-arm64.zip` | Apple Silicon |
+| Windows x64 | `Metona.Ollama.Setup.v0.18.27.exe` | NSIS; unsigned, SmartScreen may warn |
+| Linux x64 | `Metona.Ollama.v0.18.27-x86_64.AppImage` | Portable; `chmod +x` then run |
+| Linux x64 | `metona-ollama_0.18.27_amd64.deb` | Debian / Ubuntu |
+| macOS x64 | `Metona.Ollama.v0.18.27-mac-x64.zip` | Unsigned, not notarized |
+| macOS arm64 | `Metona.Ollama.v0.18.27-mac-arm64.zip` | Apple Silicon |
 
 Each release includes `SHA256SUMS.txt`. On macOS, if Gatekeeper blocks the app:
 
@@ -293,8 +295,8 @@ Stack: Electron 45 · TypeScript 6.0 · Vite 8 · Vitest 5 · `node:sqlite` · z
 ## Release
 
 ```bash
-git tag v0.18.26
-git push origin v0.18.26
+git tag v0.18.27
+git push origin v0.18.27
 ```
 
 GitHub Actions builds Windows / Linux / macOS artifacts, writes `SHA256SUMS.txt`, and creates the release.

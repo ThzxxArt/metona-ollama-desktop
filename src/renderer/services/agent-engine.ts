@@ -571,6 +571,8 @@ export async function runAgentLoop(
 
   // ── 运行所有权：新 run 会中止旧 run ──
   const run = beginRun(sessionId);
+  // 当前用户目标：供检查点与会话摘要使用，避免取到历史首条用户消息。
+  state.set('_lastUserMessage', userContent);
 
   // ── 构建 LoopContext ──
   const ctx: LoopContext = {
@@ -729,7 +731,10 @@ default:
     // R123: 生成并保存会话摘要 — 供下一轮会话的 AI 参考
     try {
       if (!failed && ctx.loopCount > 0 && ctx.messages.length > 2) {
-        const userMsg = ctx.messages.find(m => m.role === 'user')?.content || '';
+        const userMsg =
+          state.get<string>('_lastUserMessage', '') ||
+          ctx.messages.find((m) => m.role === 'user')?.content ||
+          '';
         const totalTokens = ctx.totalEvalCount + ctx.totalPromptEvalCount;
         const summary = generateSessionSummary(userMsg, ctx.messages, ctx.allToolRecords, totalTokens);
         saveSessionSummary(summary);

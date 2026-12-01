@@ -247,6 +247,24 @@ describe('runAgentLoop 基础流程', () => {
     expect(state.get(KEYS.ABORT_CONTROLLER)).toBeNull();
   });
 
+  it('会话摘要使用当前用户目标而不是历史首条用户消息', async () => {
+    const chatStream = vi.fn(async (_params: any, onChunk: any) => onChunk(finalChunk('ok')));
+    state.set(KEYS.API, makeApi(chatStream));
+    const history: OllamaMessage[] = [
+      { role: 'user', content: '旧目标' },
+      { role: 'assistant', content: '旧回答' },
+    ];
+    await runAgentLoop('当前目标', [], history, makeCallbacks());
+
+    expect(hoisted.generateSessionSummary).toHaveBeenCalledWith(
+      '当前目标',
+      expect.anything(),
+      expect.anything(),
+      expect.any(Number),
+    );
+    expect(state.get('_lastUserMessage')).toBe('当前目标');
+  });
+
   it('只有 thinking 无正文时以异常提示完成', async () => {
     const chatStream = vi.fn(async (_params: any, onChunk: any) => {
       onChunk({ message: { thinking: '只思考' }, eval_count: 1, prompt_eval_count: 2 });
