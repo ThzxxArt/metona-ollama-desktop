@@ -1,4 +1,4 @@
-# 架构说明（0.18.19）
+# 架构说明（0.18.20）
 
 ## 1. 分层
 
@@ -148,6 +148,7 @@ Harness 提示词分层（0.18.9）：
 - 子代理工具调用按 provider `index` 聚合，同轮同名调用分别执行；工具执行期间中止返回“子任务执行已中止”。
 - 子代理上下文按 `num_ctx` 的 80% 裁剪最旧 assistant/tool 组，保留 system、初始 task 与最近两组。
 - `spawn_task` 属于副作用工具：工具层超时跟随子代理超时，结果不缓存，成功后清理主 Agent 路径缓存。
+- `limited_write` / `full_write` 的 `spawn_task` 成功后进入 Harness 验证闭环；`readonly` 不触发。
 
 ## 5. 工具系统
 

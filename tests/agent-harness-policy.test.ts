@@ -47,6 +47,14 @@ describe('harness-policy — 修改与验证识别', () => {
     }
     expect(isMutatingRecord(record('git', { action: 'commit' }))).toBe(true);
   });
+
+  it('spawn_task 按权限判断是否修改工作区', () => {
+    expect(isMutatingRecord(record('spawn_task', { task: 'x' }))).toBe(false);
+    expect(isMutatingRecord(record('spawn_task', { task: 'x', permission: 'readonly' }))).toBe(false);
+    expect(isMutatingRecord(record('spawn_task', { task: 'x', permission: 'limited_write' }))).toBe(true);
+    expect(isMutatingRecord(record('spawn_task', { task: 'x', permission: 'full_write' }))).toBe(true);
+    expect(isMutatingRecord(record('spawn_task', { permission: 'full_write' }, 'error'))).toBe(false);
+  });
 });
 
 describe('harness-policy — 验证缺口判定', () => {
@@ -95,6 +103,18 @@ describe('harness-policy — 验证缺口判定', () => {
     expect(needsVerification([record('write_file', { path: 'a' }), record('read_file', { path: 'a' }, 'error')])).toBe(
       true,
     );
+  });
+
+  it('写权限子代理后没有验证时触发', () => {
+    expect(needsVerification([record('spawn_task', { task: 'x', permission: 'full_write' })])).toBe(true);
+    expect(
+      needsVerification([
+        record('spawn_task', { task: 'x', permission: 'limited_write' }),
+        record('read_file', { path: 'a' }),
+      ]),
+    ).toBe(false);
+    expect(needsVerification([record('spawn_task', { task: 'x', permission: 'readonly' })])).toBe(false);
+    expect(needsVerification([record('spawn_task', { task: 'x' })])).toBe(false);
   });
 });
 

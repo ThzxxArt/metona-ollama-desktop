@@ -1,4 +1,4 @@
-# 测试指南（0.18.19）
+# 测试指南（0.18.20）
 
 ## 1. 分层
 
@@ -18,6 +18,7 @@
 | 回归 | 历史消息工具配对：缺失结果调用与空 assistant                                                                              | `tests/history-builder.test.ts`                           |
 | 回归 | 子代理上下文预算：旧工具往返裁剪与配对保护                                                                                | `tests/sub-agent-context.test.ts`                         |
 | 回归 | spawn_task 超时、缓存与工作区失效                                                                                         | `tests/agent-tool-planning.test.ts`、`tests/agent-engine-flow.test.ts` |
+| 回归 | 写权限子代理进入验证闭环                                                                                                  | `tests/agent-harness-policy.test.ts`、`tests/agent-states.test.ts` |
 | E2E  | Playwright Electron：设置、连接、工具面板                                                                               | `tests/e2e/*.spec.ts`                                     |
 
 ## 2. 常用命令
@@ -43,10 +44,10 @@ xvfb-run -a npm run test:e2e
 
 - 测试文件：94
 - E2E 文件：2（`tests/e2e/app.spec.ts` 与 `tests/e2e/layout.spec.ts`）
-- 通过：2041（2 skipped，均为平台条件跳过）
+- 通过：2045（2 skipped，均为平台条件跳过）
 - 跳过：2
-- 单元覆盖率（全仓 `src/**/*.ts`）：statements 94.31% / branches 85.48% / functions 94.81% / lines 95.54%
-- E2E 合并后覆盖率：statements 97.79% / branches 86.62% / functions 95.46% / lines 98.09%
+- 单元覆盖率（全仓 `src/**/*.ts`）：statements 94.31% / branches 85.49% / functions 94.81% / lines 95.54%
+- E2E 合并后覆盖率：statements 97.79% / branches 86.63% / functions 95.46% / lines 98.09%
 
 ## 4. 覆盖率门槛
 

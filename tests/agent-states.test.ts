@@ -774,6 +774,51 @@ describe('handleReflecting', () => {
     expect(cb.onDone).not.toHaveBeenCalled();
   });
 
+  it('写权限子代理后未验证时注入验证提示', async () => {
+    const ctx = makeCtx({
+      state: S.REFLECTING,
+      content: '已完成',
+      loopCount: 2,
+      allToolRecords: [
+        {
+          name: 'spawn_task',
+          arguments: { task: '写文件', permission: 'full_write' },
+          result: { success: true },
+          status: 'success',
+          timestamp: 1,
+        },
+      ],
+    });
+    const cb = callbacks();
+    await handleReflecting(ctx, cb, null);
+    expect(ctx.state).toBe(S.THINKING);
+    expect(ctx.verificationNudged).toBe(true);
+    expect(ctx.messages.at(-1)?.content).toContain('[Harness 验证检查]');
+    expect(cb.onDone).not.toHaveBeenCalled();
+  });
+
+  it('只读子代理不触发验证提示', async () => {
+    const ctx = makeCtx({
+      state: S.REFLECTING,
+      content: '已完成',
+      loopCount: 2,
+      allToolRecords: [
+        {
+          name: 'spawn_task',
+          arguments: { task: '只读调研', permission: 'readonly' },
+          result: { success: true },
+          status: 'success',
+          timestamp: 1,
+        },
+      ],
+    });
+    const cb = callbacks();
+    await handleReflecting(ctx, cb, null);
+    expect(ctx.state).toBe(S.TERMINATED);
+    expect(ctx.verificationNudged).toBeUndefined();
+    expect(cb.onDone).toHaveBeenCalled();
+  });
+
   it('修改后有验证时正常结束', async () => {
     const ctx = makeCtx({
       state: S.REFLECTING,

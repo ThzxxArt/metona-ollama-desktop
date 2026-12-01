@@ -20,6 +20,8 @@ const MUTATING_TOOLS = new Set([
   'compress',
 ]);
 
+const SPAWN_TASK_WRITE_PERMISSIONS = new Set(['limited_write', 'full_write']);
+
 const VERIFICATION_TOOLS = new Set(['read_file', 'diff', 'search_files', 'list_directory']);
 
 /** 命令型验证：测试、构建、检查、git 只读状态。 */
@@ -34,6 +36,10 @@ function gitAction(record: ToolCallRecord): string {
 export function isMutatingRecord(record: ToolCallRecord): boolean {
   if (record.status !== 'success') return false;
   if (MUTATING_TOOLS.has(record.name)) return true;
+  if (record.name === 'spawn_task') {
+    // 子代理可能写文件；readonly 不触发验证，默认权限也是 readonly。
+    return SPAWN_TASK_WRITE_PERMISSIONS.has(String(record.arguments?.permission || 'readonly'));
+  }
   if (record.name === 'git') {
     return !['status', 'diff', 'log'].includes(gitAction(record));
   }
