@@ -43,11 +43,11 @@ OpenAI Chat Completions 与 Anthropic Messages 要求 assistant 的 `tool_calls`
 
 | 平台 | 文件 | SHA256 |
 |---|---|---|
-| Windows x64 | `Metona.Ollama.Setup.v0.18.14.exe` | `待 Release workflow 生成后回填` |
-| Linux x64 | `Metona.Ollama.v0.18.14-x86_64.AppImage` | `待 Release workflow 生成后回填` |
-| Linux x64 | `metona-ollama_0.18.14_amd64.deb` | `待 Release workflow 生成后回填` |
-| macOS x64 | `Metona.Ollama.v0.18.14-mac-x64.zip` | `待 Release workflow 生成后回填` |
-| macOS arm64 | `Metona.Ollama.v0.18.14-mac-arm64.zip` | `待 Release workflow 生成后回填` |
+| Windows x64 | `Metona.Ollama.Setup.v0.18.14.exe` | `1d4ef7a61a991c3e2b07f4a32b21ec4def12ee738d35f1c49da30ce7949ad71a` |
+| Linux x64 | `Metona.Ollama.v0.18.14-x86_64.AppImage` | `2b6f91410761c9ef6cf34fdeb4492ccf79535ee04a62cf21edeb88412bf30db0` |
+| Linux x64 | `metona-ollama_0.18.14_amd64.deb` | `a8577ab5954512faa15315b663e68136d072fabd40caa70759489ec8d81c95af` |
+| macOS x64 | `Metona.Ollama.v0.18.14-mac-x64.zip` | `4832b2805d9da033403dede39b4c46738413c0986e036ef90fa9763020667bf5` |
+| macOS arm64 | `Metona.Ollama.v0.18.14-mac-arm64.zip` | `bb5b9da16b5a222ccf14655d062b24fb69f307e3a8ae28099f8d16204e3c6a26` |
 
 官方汇总见 Release 附件 `SHA256SUMS.txt`。
 
