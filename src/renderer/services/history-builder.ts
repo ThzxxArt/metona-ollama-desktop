@@ -38,14 +38,16 @@ export function buildHistoryMessages(msgs: ChatMessage[], maxCount = 20): Ollama
     }
 
     // assistant：注入内容、thinking、images 与 tool_calls（Ollama 格式）
+    // 只为有结果的调用保留 tool_calls，避免历史里留下无法配对的工具调用。
+    const toolCallsWithResults = (msg.toolCalls ?? []).filter((tc) => tc.result);
     const assistantMsg: OllamaMessage = {
       role: 'assistant',
       content: msg.content || '',
       ...(msg.think && { thinking: msg.think }),
       ...(msg.images?.length && { images: msg.images }),
     };
-    if (msg.toolCalls?.length) {
-      assistantMsg.tool_calls = msg.toolCalls.map(tc => ({
+    if (toolCallsWithResults.length) {
+      assistantMsg.tool_calls = toolCallsWithResults.map(tc => ({
         type: 'function' as const,
         function: {
           name: tc.name,
@@ -53,25 +55,31 @@ export function buildHistoryMessages(msgs: ChatMessage[], maxCount = 20): Ollama
         },
       }));
     }
+    if (
+      !assistantMsg.content &&
+      !assistantMsg.tool_calls?.length &&
+      !assistantMsg.thinking &&
+      !assistantMsg.images?.length
+    ) {
+      continue;
+    }
     result.push(assistantMsg);
 
     // 注入 tool 结果消息（role: 'tool'），复用 formatToolResultForModel
     // 保持与当前 Loop 格式一致
-    if (msg.toolCalls?.length) {
-      for (const tc of msg.toolCalls) {
-        if (!tc.result) continue;
-        const formattedResult = formatToolResultForModel(tc.name, tc.result);
-        // R92: 工具结果格式标准化 — 添加统一头信息 + 数据边界标记
-        const resultDuration = Date.now() - tc.timestamp;
-        const resultSize = formattedResult.length;
-        const sizeCategory = resultSize > 10000 ? 'large' : resultSize > 2000 ? 'medium' : 'small';
-        const r92Header = `[工具:${tc.name} 状态:${tc.status} 耗时:${resultDuration}ms 大小:${sizeCategory}(${resultSize}字符)]`;
-        result.push({
-          role: 'tool',
-          tool_name: tc.name,
-          content: buildToolResultEnvelope(tc.name, formattedResult, r92Header),
-        });
-      }
+    for (const tc of toolCallsWithResults) {
+      if (!tc.result) continue;
+      const formattedResult = formatToolResultForModel(tc.name, tc.result);
+      // R92: 工具结果格式标准化 — 添加统一头信息 + 数据边界标记
+      const resultDuration = Date.now() - tc.timestamp;
+      const resultSize = formattedResult.length;
+      const sizeCategory = resultSize > 10000 ? 'large' : resultSize > 2000 ? 'medium' : 'small';
+      const r92Header = `[工具:${tc.name} 状态:${tc.status} 耗时:${resultDuration}ms 大小:${sizeCategory}(${resultSize}字符)]`;
+      result.push({
+        role: 'tool',
+        tool_name: tc.name,
+        content: buildToolResultEnvelope(tc.name, formattedResult, r92Header),
+      });
     }
   }
 

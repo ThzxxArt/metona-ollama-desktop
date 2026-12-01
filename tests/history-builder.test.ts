@@ -81,7 +81,7 @@ describe('buildHistoryMessages — 历史消息构建', () => {
     expect(toolMsg.tool_name).toBe('read_file');
   });
 
-  it('无结果的 toolCalls 不产生 tool 消息', () => {
+  it('无结果的 toolCalls 不会留下孤立调用', () => {
     const msgs = [
       userMsg('问'),
       assistantMsg('', {
@@ -92,6 +92,54 @@ describe('buildHistoryMessages — 历史消息构建', () => {
       userMsg('当前轮'),
     ];
     const out = buildHistoryMessages(msgs, 30);
+    expect(out.some((m) => m.role === 'tool')).toBe(false);
+    expect(out.some((m) => m.role === 'assistant')).toBe(false);
+  });
+
+  it('只保留有结果的 tool_calls，缺失结果的调用被移除', () => {
+    const msgs = [
+      userMsg('读两个文件'),
+      assistantMsg('', {
+        toolCalls: [
+          {
+            name: 'read_file',
+            arguments: { path: 'a.txt' },
+            result: { success: true, content: 'A' },
+            status: 'success',
+            timestamp: Date.now(),
+          },
+          {
+            name: 'read_file',
+            arguments: { path: 'b.txt' },
+            result: null,
+            status: 'error',
+            timestamp: Date.now(),
+          },
+        ],
+      }),
+      userMsg('当前轮'),
+    ];
+    const out = buildHistoryMessages(msgs, 30);
+    const assistant = out.find((m) => m.role === 'assistant')!;
+    expect(assistant.tool_calls).toHaveLength(1);
+    expect(assistant.tool_calls![0].function.arguments).toEqual({ path: 'a.txt' });
+    expect(out.filter((m) => m.role === 'tool')).toHaveLength(1);
+  });
+
+  it('全部缺失结果但 assistant 有文本时保留文本、移除 tool_calls', () => {
+    const msgs = [
+      userMsg('问'),
+      assistantMsg('无法执行', {
+        toolCalls: [
+          { name: 'read_file', arguments: { path: 'a' }, result: null, status: 'error', timestamp: Date.now() },
+        ],
+      }),
+      userMsg('当前轮'),
+    ];
+    const out = buildHistoryMessages(msgs, 30);
+    const assistant = out.find((m) => m.role === 'assistant')!;
+    expect(assistant.content).toBe('无法执行');
+    expect(assistant.tool_calls).toBeUndefined();
     expect(out.some((m) => m.role === 'tool')).toBe(false);
   });
 

@@ -1,4 +1,4 @@
-# 测试指南（0.18.16）
+# 测试指南（0.18.17）
 
 ## 1. 分层
 
@@ -15,6 +15,7 @@
 | 回归 | 工具缓存失效：工作区写操作后清理 read/list/search/diff                                                                  | `tests/agent-tool-planning.test.ts`、`tests/agent-engine-flow.test.ts`    |
 | 回归 | 子代理同轮同名工具调用、稀疏 index 与中止结果                                                                            | `tests/agent-sub-agent.test.ts`                           |
 | 回归 | 工具结果信封边界转义                                                                                                    | `tests/tool-result-envelope.test.ts`                      |
+| 回归 | 历史消息工具配对：缺失结果调用与空 assistant                                                                              | `tests/history-builder.test.ts`                           |
 | E2E  | Playwright Electron：设置、连接、工具面板                                                                               | `tests/e2e/*.spec.ts`                                     |
 
 ## 2. 常用命令
@@ -40,9 +41,9 @@ xvfb-run -a npm run test:e2e
 
 - 测试文件：93
 - E2E 文件：2（`tests/e2e/app.spec.ts` 与 `tests/e2e/layout.spec.ts`）
-- 通过：2030（2 skipped，均为平台条件跳过）
+- 通过：2032（2 skipped，均为平台条件跳过）
 - 跳过：2
-- 单元覆盖率（全仓 `src/**/*.ts`）：statements 94.31% / branches 85.47% / functions 94.79% / lines 95.52%
+- 单元覆盖率（全仓 `src/**/*.ts`）：statements 94.30% / branches 85.46% / functions 94.79% / lines 95.53%
 - E2E 合并后覆盖率：statements 97.79% / branches 86.60% / functions 95.45% / lines 98.09%
 
 ## 4. 覆盖率门槛
