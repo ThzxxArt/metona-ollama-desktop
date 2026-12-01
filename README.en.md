@@ -98,6 +98,8 @@
 > **0.18.23** fixes tool execution duration: a real durationMs is recorded and used by result headers, agent metrics, and tool audits; old history data no longer treats call age as duration. Upgrades in place from 0.18.22.
 >
 > **0.18.24** hardens failure teardown: stream errors and watchdog termination no longer save session summaries, and pending memory timers are cleared immediately. Upgrades in place from 0.18.23.
+>
+> **0.18.25** unifies the metrics history cap: memory, localStorage, and backup restore keep only the latest 100 entries, and repeated load calls no longer duplicate entries. Upgrades in place from 0.18.24.
 
 ## Screenshots
 
@@ -121,11 +123,11 @@ Get the latest packages from [Releases](https://github.com/ThzxxArt/metona-ollam
 
 | Platform | Artifact | Notes |
 |---|---|---|
-| Windows x64 | `Metona.Ollama.Setup.v0.18.24.exe` | NSIS; unsigned, SmartScreen may warn |
-| Linux x64 | `Metona.Ollama.v0.18.24-x86_64.AppImage` | Portable; `chmod +x` then run |
-| Linux x64 | `metona-ollama_0.18.24_amd64.deb` | Debian / Ubuntu |
-| macOS x64 | `Metona.Ollama.v0.18.24-mac-x64.zip` | Unsigned, not notarized |
-| macOS arm64 | `Metona.Ollama.v0.18.24-mac-arm64.zip` | Apple Silicon |
+| Windows x64 | `Metona.Ollama.Setup.v0.18.25.exe` | NSIS; unsigned, SmartScreen may warn |
+| Linux x64 | `Metona.Ollama.v0.18.25-x86_64.AppImage` | Portable; `chmod +x` then run |
+| Linux x64 | `metona-ollama_0.18.25_amd64.deb` | Debian / Ubuntu |
+| macOS x64 | `Metona.Ollama.v0.18.25-mac-x64.zip` | Unsigned, not notarized |
+| macOS arm64 | `Metona.Ollama.v0.18.25-mac-arm64.zip` | Apple Silicon |
 
 Each release includes `SHA256SUMS.txt`. On macOS, if Gatekeeper blocks the app:
 
@@ -289,8 +291,8 @@ Stack: Electron 45 · TypeScript 6.0 · Vite 8 · Vitest 5 · `node:sqlite` · z
 ## Release
 
 ```bash
-git tag v0.18.24
-git push origin v0.18.24
+git tag v0.18.25
+git push origin v0.18.25
 ```
 
 GitHub Actions builds Windows / Linux / macOS artifacts, writes `SHA256SUMS.txt`, and creates the release.

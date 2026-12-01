@@ -541,6 +541,50 @@ describe('agent-metrics', () => {
     expect(getMetricsHistory()).toEqual([]);
   });
 
+  it('内存度量历史与持久化一样限制 100 条', () => {
+    for (let i = 0; i < 105; i++) {
+      startSessionMetrics(`s${i}`, 'm');
+      endSessionMetrics();
+    }
+    const history = getMetricsHistory();
+    expect(history).toHaveLength(100);
+    expect(history[0].sessionId).toBe('s5');
+
+    const persisted = JSON.parse(localStorage.getItem('_metona_agent_metrics')!) as Array<{ sessionId: string }>;
+    expect(persisted).toHaveLength(100);
+    expect(persisted[0].sessionId).toBe('s5');
+  });
+
+  it('重复 load 不叠加，且只恢复最近 100 条', () => {
+    const data = Array.from({ length: 150 }, (_, i) => ({
+      sessionId: `s${i}`,
+      model: 'm',
+      iterations: 1,
+      timestamp: i + 1,
+    }));
+    localStorage.setItem('_metona_agent_metrics', JSON.stringify(data));
+    loadMetricsHistory();
+    loadMetricsHistory();
+
+    const history = getMetricsHistory();
+    expect(history).toHaveLength(100);
+    expect(history[0].sessionId).toBe('s50');
+    expect(history.at(-1)?.sessionId).toBe('s149');
+  });
+
+  it('备份恢复只重建最近 100 条', () => {
+    const data = Array.from({ length: 150 }, (_, i) => ({
+      sessionId: `s${i}`,
+      model: 'm',
+      iterations: 1,
+      timestamp: i + 1,
+    }));
+    restoreMetricsBackup(data);
+
+    expect(getMetricsHistory()).toHaveLength(100);
+    expect(getMetricsHistory()[0].sessionId).toBe('s50');
+  });
+
   it('loadMetricsHistory 从 localStorage 恢复', () => {
     localStorage.setItem(
       '_metona_agent_metrics',

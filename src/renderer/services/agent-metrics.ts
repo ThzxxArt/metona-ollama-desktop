@@ -89,6 +89,9 @@ export function endSessionMetrics(runId?: string): SessionMetrics | null {
   if (!currentMetrics) return null;
   currentMetrics.endTime = Date.now();
   sessionMetricsHistory.push({ ...currentMetrics });
+  if (sessionMetricsHistory.length > METRICS_HISTORY_MAX) {
+    sessionMetricsHistory.splice(0, sessionMetricsHistory.length - METRICS_HISTORY_MAX);
+  }
   const metrics = { ...currentMetrics };
   logInfo(
     `Agent Metrics: 会话完成 — ` +
@@ -150,7 +153,9 @@ export function loadMetricsHistory(): void {
       timestamp?: number;
     }
     const parsed = JSON.parse(raw) as StoredMetric[];
-    for (const item of parsed) {
+    if (!Array.isArray(parsed)) return;
+    sessionMetricsHistory.length = 0;
+    for (const item of parsed.slice(-METRICS_HISTORY_MAX)) {
       sessionMetricsHistory.push({
         sessionId: item.sessionId || 'unknown',
         model: item.model || 'unknown',
@@ -189,10 +194,11 @@ export function getMetricsBackup(): Array<Record<string, unknown>> {
 export function restoreMetricsBackup(data: Array<Record<string, unknown>>): void {
   if (!Array.isArray(data)) return;
   try {
-    localStorage.setItem(METRICS_STORAGE_KEY, JSON.stringify(data.slice(-METRICS_HISTORY_MAX)));
+    const recent = data.slice(-METRICS_HISTORY_MAX);
+    localStorage.setItem(METRICS_STORAGE_KEY, JSON.stringify(recent));
     // 重建内存历史（供当前会话仪表盘立即生效）
     sessionMetricsHistory.length = 0;
-    for (const item of data) {
+    for (const item of recent) {
       sessionMetricsHistory.push({
         sessionId: String(item.sessionId || 'unknown'),
         model: String(item.model || 'unknown'),
