@@ -14,6 +14,7 @@ import * as http from 'http';
 import * as https from 'https';
 import * as dns from 'dns';
 import * as net from 'net';
+import * as zlib from 'zlib';
 
 export interface SafeRequestOptions {
   method?: string;
@@ -206,6 +207,30 @@ export function headersToRecord(headers: http.IncomingHttpHeaders): Record<strin
   return result;
 }
 
+/** 构建响应解压流；HTTP 传输编码必须在业务解析前还原。 */
+function createDecodedStream(
+  res: http.IncomingMessage,
+): { stream: NodeJS.ReadableStream; encoding: string } {
+  const encoding = String(res.headers['content-encoding'] || '')
+    .toLowerCase()
+    .trim();
+  if (!encoding || encoding === 'identity') return { stream: res, encoding: '' };
+
+  let stream: NodeJS.ReadableStream = res;
+  // 支持 gzip / deflate / br（含逗号分隔的多层编码，按反向顺序还原）
+  const encodings = encoding
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean);
+  for (const item of encodings.reverse()) {
+    if (item === 'gzip' || item === 'x-gzip') stream = (stream as NodeJS.ReadableStream).pipe(zlib.createGunzip());
+    else if (item === 'deflate') stream = (stream as NodeJS.ReadableStream).pipe(zlib.createInflate());
+    else if (item === 'br') stream = (stream as NodeJS.ReadableStream).pipe(zlib.createBrotliDecompress());
+    else throw new Error(`不支持的 Content-Encoding: ${item}`);
+  }
+  return { stream, encoding };
+}
+
 function requestOnce(
   url: URL,
   resolved: ResolvedAddress,
@@ -240,8 +265,12 @@ function requestOnce(
         const status = res.statusCode as number;
         const location = res.headers.location;
         const maxBytes = Math.max(0, options.maxBytes);
+        const contentEncoding = String(res.headers['content-encoding'] || '')
+          .toLowerCase()
+          .trim();
         const contentLength = Number.parseInt(String(res.headers['content-length'] || ''), 10);
         if (
+          !contentEncoding &&
           Number.isFinite(contentLength) &&
           contentLength > maxBytes &&
           options.onExceed === 'error'
@@ -267,30 +296,59 @@ function requestOnce(
           return;
         }
 
+        let decoded: { stream: NodeJS.ReadableStream; encoding: string };
+        try {
+          decoded = createDecodedStream(res);
+        } catch (err) {
+          res.resume();
+          reject(err);
+          return;
+        }
+
+        const responseHeaders = headersToRecord(res.headers);
+        if (decoded.encoding) {
+          // 调用方拿到的是解压后的 body，不能继续暴露压缩元数据。
+          delete responseHeaders['content-encoding'];
+          delete responseHeaders['content-length'];
+        }
+
         const chunks: Buffer[] = [];
         let total = 0;
         let truncated = false;
         let settled = false;
+
+        const destroyStreams = (): void => {
+          try {
+            (decoded.stream as NodeJS.ReadableStream & { destroy?: () => void }).destroy?.();
+          } catch {
+            /* ignore */
+          }
+          try {
+            res.destroy();
+          } catch {
+            /* ignore */
+          }
+        };
 
         const finish = (): void => {
           if (settled) return;
           settled = true;
           resolve({
             status,
-            headers: headersToRecord(res.headers),
+            headers: responseHeaders,
             url: url.toString(),
             body: Buffer.concat(chunks),
             truncated,
           });
         };
 
-        res.on('data', (chunk: Buffer) => {
+        decoded.stream.on('data', (chunk: Buffer) => {
           if (settled) return;
           const remaining = maxBytes - total;
           if (chunk.length > remaining) {
             if (options.onExceed === 'error') {
               settled = true;
-              res.destroy();
+              destroyStreams();
               reject(new Error(`响应超过 ${maxBytes} 字节限制`));
               return;
             }
@@ -298,10 +356,10 @@ function requestOnce(
             total = maxBytes;
             truncated = true;
             settled = true;
-            res.destroy();
+            destroyStreams();
             resolve({
               status,
-              headers: headersToRecord(res.headers),
+              headers: responseHeaders,
               url: url.toString(),
               body: Buffer.concat(chunks),
               truncated: true,
@@ -311,7 +369,13 @@ function requestOnce(
           chunks.push(chunk);
           total += chunk.length;
         });
-        res.on('end', finish);
+        decoded.stream.on('end', finish);
+        decoded.stream.on('error', (err) => {
+          if (!settled) {
+            settled = true;
+            reject(err);
+          }
+        });
         res.on('error', (err) => {
           if (!settled) {
             settled = true;

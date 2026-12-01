@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import * as http from 'http';
 import * as dns from 'dns';
+import * as zlib from 'zlib';
 import type { AddressInfo } from 'net';
 import {
   isPrivateIp,
@@ -192,6 +193,39 @@ describe('safe-http — 实际请求（本地回环仅测试用 allowPrivateHost
           res.end();
           return;
         }
+        if (req.url === '/gzip-json') {
+          const body = zlib.gzipSync(Buffer.from('{"ok":true,"query":"test"}'));
+          res.writeHead(200, {
+            'content-type': 'application/json',
+            'content-encoding': 'gzip',
+            'content-length': String(body.length),
+          });
+          res.end(body);
+          return;
+        }
+        if (req.url === '/deflate-json') {
+          const body = zlib.deflateSync(Buffer.from('{"ok":true}'));
+          res.writeHead(200, { 'content-type': 'application/json', 'content-encoding': 'deflate' });
+          res.end(body);
+          return;
+        }
+        if (req.url === '/br-json') {
+          const body = zlib.brotliCompressSync(Buffer.from('{"ok":true}'));
+          res.writeHead(200, { 'content-type': 'application/json', 'content-encoding': 'br' });
+          res.end(body);
+          return;
+        }
+        if (req.url === '/gzip-big') {
+          const body = zlib.gzipSync(Buffer.from('x'.repeat(5000)));
+          res.writeHead(200, { 'content-type': 'text/plain', 'content-encoding': 'gzip' });
+          res.end(body);
+          return;
+        }
+        if (req.url === '/unknown-encoding') {
+          res.writeHead(200, { 'content-type': 'text/plain', 'content-encoding': 'zstd' });
+          res.end('data');
+          return;
+        }
         if (req.url === '/big-header') {
           res.writeHead(200, { 'content-length': '999999' });
           res.end('x');
@@ -329,5 +363,29 @@ describe('safe-http — 实际请求（本地回环仅测试用 allowPrivateHost
 
     const lower = await safeRequest(`${base}/ok`, { method: 'get', maxBytes: 100, allowPrivateHosts: true });
     expect(lower.status).toBe(200);
+  });
+
+  it('自动解压 gzip/deflate/br 并移除压缩头', async () => {
+    for (const [path, expected] of [
+      ['/gzip-json', '{"ok":true,"query":"test"}'],
+      ['/deflate-json', '{"ok":true}'],
+      ['/br-json', '{"ok":true}'],
+    ] as const) {
+      const response = await safeRequest(`${base}${path}`, { maxBytes: 1024, allowPrivateHosts: true });
+      expect(response.body.toString()).toBe(expected);
+      expect(response.headers['content-encoding']).toBeUndefined();
+      expect(response.headers['content-length']).toBeUndefined();
+      expect(() => JSON.parse(response.body.toString())).not.toThrow();
+    }
+  });
+
+  it('解压后大小上限仍生效，未知编码拒绝', async () => {
+    await expect(
+      safeRequest(`${base}/gzip-big`, { maxBytes: 100, onExceed: 'error', allowPrivateHosts: true }),
+    ).rejects.toThrow('响应超过');
+
+    await expect(safeRequest(`${base}/unknown-encoding`, { maxBytes: 100, allowPrivateHosts: true })).rejects.toThrow(
+      '不支持的 Content-Encoding',
+    );
   });
 });

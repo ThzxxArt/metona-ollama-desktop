@@ -230,6 +230,22 @@ async function browserFallback(url: string, maxChars: number): Promise<{ text: s
   }
 }
 
+/**
+ * 按响应 charset 解码文本；缺省/非法 charset 回退 UTF-8。
+ * 中文站点常见 GBK/GB18030/Big5，不能一律按 UTF-8 解码。
+ */
+export function decodeResponseText(body: Buffer, contentType: string): string {
+  const charset = /charset\s*=\s*"?([^";\s]+)"?/i.exec(contentType)?.[1]?.toLowerCase();
+  if (charset && charset !== 'utf-8' && charset !== 'utf8') {
+    try {
+      return new TextDecoder(charset).decode(body);
+    } catch {
+      /* 当前运行时未内置该编码，回退 UTF-8 */
+    }
+  }
+  return body.toString('utf-8');
+}
+
 export async function handleWebFetch(params: {
   url: string;
   max_chars?: number;
@@ -319,7 +335,7 @@ export async function handleWebFetch(params: {
         };
       }
 
-      let text = safe.body.toString('utf-8');
+      let text = decodeResponseText(safe.body, contentType);
       // 空 content-type 时按内容嗅探；拦截页必须在 HTML→文本转换之前检测。
       const isHTML = contentType.includes('html') || (!contentType && /^\s*<(?:!doctype|html)/i.test(text));
       const blocked = isHTML && isBlockedPage(text);

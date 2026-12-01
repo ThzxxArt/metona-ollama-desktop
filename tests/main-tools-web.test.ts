@@ -106,7 +106,13 @@ vi.mock('../src/main/net/safe-http.js', () => ({
   },
 }));
 
-import { handleWebFetch, handleWebSearch, setHTTPTimeout, getHTTPTimeout } from '../src/main/tools/web.js';
+import {
+  handleWebFetch,
+  handleWebSearch,
+  decodeResponseText,
+  setHTTPTimeout,
+  getHTTPTimeout,
+} from '../src/main/tools/web.js';
 
 type RespOpts = {
   status?: number;
@@ -278,6 +284,13 @@ describe('web_fetch HTTP 内容处理', () => {
     const r = await handleWebFetch({ url: 'https://example.com/no-body-big' });
     expect(r.success).toBe(false);
     expect(String(r.error)).toContain('页面过大');
+  });
+
+  it('按响应 charset 解码 GBK 文本，避免中文乱码', () => {
+    const gbk = Buffer.from([0xc4, 0xe3, 0xba, 0xc3]); // “你好”的 GBK 字节
+    expect(decodeResponseText(gbk, 'text/html; charset=gbk')).toBe('你好');
+    expect(decodeResponseText(Buffer.from('plain'), 'text/plain')).toBe('plain');
+    expect(decodeResponseText(Buffer.from('plain'), 'text/plain; charset=not-a-real-charset')).toBe('plain');
   });
 
   it('max_chars 截断内容', async () => {
