@@ -47,6 +47,7 @@ export async function handleObserving(ctx: LoopContext, _currentSession: ChatSes
       const toRemoveToolIndices = new Set(toolIndices.slice(0, toolIndices.length - maxToolMsgs));
       const toRemove = new Set<number>(toRemoveToolIndices);
       const toStripToolCalls = new Set<number>();
+      const toRewriteToolCalls = new Map<number, NonNullable<OllamaMessage['tool_calls']>>();
 
       for (let i = 0; i < ctx.messages.length; i++) {
         const msg = ctx.messages[i];
@@ -63,7 +64,12 @@ export async function handleObserving(ctx: LoopContext, _currentSession: ChatSes
             if (msg.content && msg.content.trim()) toStripToolCalls.add(i);
             else toRemove.add(i);
           } else if (someRemoved) {
-            toStripToolCalls.add(i);
+            // 只删除被移除结果对应的 tool_calls，保留剩余结果的配对。
+            const keptCalls = msg.tool_calls.filter((_, pos) => {
+              const toolIndex = followingToolIndices[pos];
+              return toolIndex === undefined || !toRemoveToolIndices.has(toolIndex);
+            });
+            toRewriteToolCalls.set(i, keptCalls);
           }
         }
       }
@@ -75,10 +81,22 @@ export async function handleObserving(ctx: LoopContext, _currentSession: ChatSes
         ctx.messages[idx] = newMsg;
       }
 
+      for (const [idx, calls] of toRewriteToolCalls) {
+        const msg = ctx.messages[idx];
+        if (calls.length > 0) {
+          ctx.messages[idx] = { ...msg, tool_calls: calls };
+        } else {
+          const newMsg: OllamaMessage = { ...msg };
+          delete newMsg.tool_calls;
+          ctx.messages[idx] = newMsg;
+          if (!msg.content || !msg.content.trim()) toRemove.add(idx);
+        }
+      }
+
       if (toRemove.size > 0) ctx.messages = ctx.messages.filter((_, idx) => !toRemove.has(idx));
 
       logInfo(
-        `R91: 工具消息裁剪: ${toRemoveToolIndices.size} 条旧 tool 结果已移除, ${toRemove.size - toRemoveToolIndices.size} 条空 assistant 删除, ${toStripToolCalls.size} 条 assistant 移除 tool_calls (压力:${initialPressure.level}, 保留上限 ${maxToolMsgs} 条)`,
+        `R91: 工具消息裁剪: ${toRemoveToolIndices.size} 条旧 tool 结果已移除, ${toRemove.size - toRemoveToolIndices.size} 条空 assistant 删除, ${toStripToolCalls.size} 条 assistant 移除 tool_calls, ${toRewriteToolCalls.size} 条 assistant 精简 tool_calls (压力:${initialPressure.level}, 保留上限 ${maxToolMsgs} 条)`,
       );
     }
   }

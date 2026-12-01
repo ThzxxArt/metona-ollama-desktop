@@ -183,52 +183,72 @@ describe('handleObserving', () => {
     expect(hoisted.executeHooks).toHaveBeenCalledWith('post_iteration', ctx, { iterationIndex: 1 });
   });
 
-  it('工具消息超过上限时裁剪旧结果并清理 assistant tool_calls', async () => {
+  it('工具消息超过上限时移除整组旧结果并清理 assistant tool_calls', async () => {
+    hoisted.calculateContextStats.mockReturnValue(stats({ pressureInfo: { level: 'critical' } }));
     const messages: OllamaMessage[] = [
       {
         role: 'assistant',
         content: '',
-        tool_calls: [
-          { type: 'function', function: { name: 'a', arguments: {} } },
-          { type: 'function', function: { name: 'b', arguments: {} } },
-        ],
+        tool_calls: [{ type: 'function', function: { name: 'a', arguments: {} } }],
       },
       { role: 'tool', content: 't1' },
-      { role: 'tool', content: 't2' },
       {
         role: 'assistant',
         content: 'keep text',
-        tool_calls: [
-          { type: 'function', function: { name: 'c', arguments: {} } },
-          { type: 'function', function: { name: 'd', arguments: {} } },
-        ],
+        tool_calls: [{ type: 'function', function: { name: 'b', arguments: {} } }],
       },
-      { role: 'tool', content: 't3' },
-      { role: 'tool', content: 't4' },
+      { role: 'tool', content: 't2' },
+    ];
+    for (let i = 0; i < 30; i++) {
+      messages.push({
+        role: 'assistant',
+        content: `a${i}`,
+        tool_calls: [{ type: 'function', function: { name: `tool${i}`, arguments: {} } }],
+      });
+      messages.push({ role: 'tool', content: `t${i + 3}` });
+    }
+    const ctx = makeCtx({ messages, loopCount: 1 });
+    await handleObserving(ctx, null);
+
+    expect(ctx.messages.length).toBe(messages.length - 3);
+    expect(ctx.messages[0]).toMatchObject({ role: 'assistant', content: 'keep text' });
+    expect(ctx.messages[0].tool_calls).toBeUndefined();
+    expect(ctx.messages.some((m) => m.content === 't1' || m.content === 't2')).toBe(false);
+  });
+
+  it('部分工具结果被移除时只精简对应 tool_calls', async () => {
+    hoisted.calculateContextStats.mockReturnValue(stats({ pressureInfo: { level: 'critical' } }));
+    const messages: OllamaMessage[] = [
       {
         role: 'assistant',
         content: 'partial',
         tool_calls: [
-          { type: 'function', function: { name: 'e', arguments: {} } },
-          { type: 'function', function: { name: 'f', arguments: {} } },
-          { type: 'function', function: { name: 'g', arguments: {} } },
+          { type: 'function', function: { name: 'a', arguments: {} } },
+          { type: 'function', function: { name: 'b', arguments: {} } },
+          { type: 'function', function: { name: 'c', arguments: {} } },
         ],
       },
-      { role: 'tool', content: 't5' },
-      { role: 'tool', content: 't6' },
-      { role: 'tool', content: 't7' },
+      { role: 'tool', content: 't1' },
+      { role: 'tool', content: 't2' },
+      { role: 'tool', content: 't3' },
     ];
-    while (messages.filter((m) => m.role === 'tool').length < 85) {
-      messages.push({ role: 'tool', content: 'extra' });
+    for (let i = 0; i < 28; i++) {
+      messages.push({
+        role: 'assistant',
+        content: `a${i}`,
+        tool_calls: [{ type: 'function', function: { name: `tool${i}`, arguments: {} } }],
+      });
+      messages.push({ role: 'tool', content: `t${i + 4}` });
     }
-    const ctx = makeCtx({ messages });
+    const ctx = makeCtx({ messages, loopCount: 1 });
     await handleObserving(ctx, null);
-    expect(ctx.messages.length).toBe(messages.length - 6);
-    expect(ctx.messages[0]).toMatchObject({ role: 'assistant', content: 'keep text' });
-    expect(ctx.messages[0].tool_calls).toBeUndefined();
-    expect(ctx.messages[1]).toMatchObject({ role: 'assistant', content: 'partial' });
-    expect(ctx.messages[1].tool_calls).toBeUndefined();
+
+    expect(ctx.messages[0]).toMatchObject({ role: 'assistant', content: 'partial' });
+    expect(ctx.messages[0].tool_calls?.map((call) => call.function.name)).toEqual(['b', 'c']);
+    expect(ctx.messages[1]).toMatchObject({ role: 'tool', content: 't2' });
+    expect(ctx.messages[2]).toMatchObject({ role: 'tool', content: 't3' });
     expect(ctx.messages.some((m) => m.content === 't1')).toBe(false);
+    expect(ctx.messages.length).toBe(messages.length - 1);
   });
 
   it('高压力时按类型截断长工具结果', async () => {
