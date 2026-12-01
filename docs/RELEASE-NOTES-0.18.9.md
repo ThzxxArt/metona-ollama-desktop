@@ -57,11 +57,11 @@ Agent 的系统提示词现在包含稳定的 `[Harness 执行协议]`：
 
 | 平台 | 文件 | SHA256 |
 |---|---|---|
-| Windows x64 | `Metona.Ollama.Setup.v0.18.9.exe` | `待 Release workflow 生成后回填` |
-| Linux x64 | `Metona.Ollama.v0.18.9-x86_64.AppImage` | `待 Release workflow 生成后回填` |
-| Linux x64 | `metona-ollama_0.18.9_amd64.deb` | `待 Release workflow 生成后回填` |
-| macOS x64 | `Metona.Ollama.v0.18.9-mac-x64.zip` | `待 Release workflow 生成后回填` |
-| macOS arm64 | `Metona.Ollama.v0.18.9-mac-arm64.zip` | `待 Release workflow 生成后回填` |
+| Windows x64 | `Metona.Ollama.Setup.v0.18.9.exe` | `2ff3bb12a3e891a30240cca4d21a306aae82a6499da8d22f335df761d7586051` |
+| Linux x64 | `Metona.Ollama.v0.18.9-x86_64.AppImage` | `39706b931f50f23c2255f670153429827dc5c5b2d5728fe8ae39ef3784d88372` |
+| Linux x64 | `metona-ollama_0.18.9_amd64.deb` | `07f0949c4b14041f9c0c6bc6cfbc068874c64120ef7eccc680bee429bb1767b0` |
+| macOS x64 | `Metona.Ollama.v0.18.9-mac-x64.zip` | `49c709201502dbea7a3a6aa63f7eee069034ad43e5addd7e8f35326dc01f9071` |
+| macOS arm64 | `Metona.Ollama.v0.18.9-mac-arm64.zip` | `142ad5034f019d17398e661fad2e3349c52f21996164b16b84789daca96c2cfc` |
 
 官方汇总见 Release 附件 `SHA256SUMS.txt`。
 
