@@ -1,4 +1,4 @@
-# 开发指南（0.18.29）
+# 开发指南（0.18.30）
 
 ## 1. 环境
 
@@ -171,7 +171,7 @@ npm test
 npm run test:coverage
 ```
 
-当前基线：94 个单测文件 + 2 个 E2E 文件，2055 通过，2 跳过；全仓单测覆盖率 statements 94.29% / branches 85.48% / functions 94.77% / lines 95.52%，E2E 合并后 97.80% / 86.61% / 95.43% / 98.11%。
+当前基线：94 个单测文件 + 2 个 E2E 文件，2056 通过，2 跳过；全仓单测覆盖率 statements 94.29% / branches 85.47% / functions 94.77% / lines 95.52%，E2E 合并后 97.80% / 86.60% / 95.43% / 98.11%。
 
 E2E：
 
@@ -200,8 +200,8 @@ npm run dist:mac     # x64 + arm64 zip
 ## 11. 发布
 
 ```bash
-git tag v0.18.29
-git push origin v0.18.29
+git tag v0.18.30
+git push origin v0.18.30
 ```
 
 `.github/workflows/release.yml` 会：

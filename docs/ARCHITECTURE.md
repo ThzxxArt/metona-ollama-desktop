@@ -1,4 +1,4 @@
-# 架构说明（0.18.29）
+# 架构说明（0.18.30）
 
 ## 1. 分层
 
@@ -158,6 +158,7 @@ Harness 提示词分层（0.18.9）：
 - `runAgentLoop` 写入 `_lastUserMessage`，会话摘要与检查点使用当前用户目标。
 - ChatDB 解析 `images`/`tool_calls` 使用容错 JSON，单条损坏不再导致会话加载失败。
 - 工具信封名称清理引号/换行/尖括号，MCP 工具名不会破坏 `name` 属性。
+- 会话目标存入 `LoopContext.userGoal`，摘要与检查点不再受新 run 全局目标覆盖。
 
 ## 5. 工具系统
 

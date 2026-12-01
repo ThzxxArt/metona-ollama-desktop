@@ -146,7 +146,10 @@ export async function handleObserving(ctx: LoopContext, _currentSession: ChatSes
   if (ctx.loopCount > 0 && ctx.loopCount % HARNESS_BUDGET.checkpointInterval === 0) {
     try {
       const taskGoal =
-        state.get<string>('_lastUserMessage', '') || ctx.messages.find((m) => m.role === 'user')?.content || '';
+        ctx.userGoal ||
+        state.get<string>('_lastUserMessage', '') ||
+        ctx.messages.find((m) => m.role === 'user')?.content ||
+        '';
       createCheckpoint(ctx.loopCount, ctx.state, ctx.messages, ctx.allToolRecords.length, taskGoal.slice(0, 200));
     } catch {
       /* 检查点创建失败不影响主流程 */

@@ -384,6 +384,8 @@ export interface LoopContext {
   state: LoopState;
   /** 会话 ID */
   sessionId: string;
+  /** 当前 run 的用户目标（避免旧 run 读取全局最新目标） */
+  userGoal?: string;
   /** 当前循环计数 */
   loopCount: number;
   /** 最大循环次数 */

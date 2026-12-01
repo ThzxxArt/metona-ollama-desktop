@@ -265,6 +265,22 @@ describe('runAgentLoop 基础流程', () => {
     expect(state.get('_lastUserMessage')).toBe('当前目标');
   });
 
+  it('会话摘要使用 run 自身目标，不受后续全局目标覆盖', async () => {
+    const chatStream = vi.fn(async (_params: any, onChunk: any) => {
+      state.set('_lastUserMessage', '另一个目标');
+      onChunk(finalChunk('ok'));
+    });
+    state.set(KEYS.API, makeApi(chatStream));
+    await runAgentLoop('当前目标', [], [], makeCallbacks());
+
+    expect(hoisted.generateSessionSummary).toHaveBeenCalledWith(
+      '当前目标',
+      expect.anything(),
+      expect.anything(),
+      expect.any(Number),
+    );
+  });
+
   it('只有 thinking 无正文时以异常提示完成', async () => {
     const chatStream = vi.fn(async (_params: any, onChunk: any) => {
       onChunk({ message: { thinking: '只思考' }, eval_count: 1, prompt_eval_count: 2 });

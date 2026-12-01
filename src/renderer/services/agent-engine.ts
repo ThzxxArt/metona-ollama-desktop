@@ -579,6 +579,7 @@ export async function runAgentLoop(
     runId: run.runId,
     state: S.INIT,
     sessionId,
+    userGoal: userContent,
     loopCount: 0,
     maxLoops: state.get<number>('maxTurns', 85),
     content: '',
@@ -732,6 +733,7 @@ default:
     try {
       if (!failed && ctx.loopCount > 0 && ctx.messages.length > 2) {
         const userMsg =
+          ctx.userGoal ||
           state.get<string>('_lastUserMessage', '') ||
           ctx.messages.find((m) => m.role === 'user')?.content ||
           '';
