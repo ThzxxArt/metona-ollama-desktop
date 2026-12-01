@@ -593,6 +593,8 @@ describe('runAgentLoop 中止与异常', () => {
     await run;
     expect(chatStream).toHaveBeenCalledTimes(6);
     expect(callbacks.onDone).toHaveBeenCalledWith('（模型响应异常，已自动中断）', undefined, expect.anything());
+    expect(hoisted.generateSessionSummary).not.toHaveBeenCalled();
+    expect(hoisted.saveSessionSummary).not.toHaveBeenCalled();
   });
 
   it('流式总超时中止本轮并重试', async () => {
@@ -753,6 +755,8 @@ describe('runAgentLoop 补充分支', () => {
     nowSpy.mockRestore();
     expect(chatStream).not.toHaveBeenCalled();
     expect(callbacks.onDone).toHaveBeenCalledWith('（看门狗超时终止）', undefined, expect.anything());
+    expect(hoisted.generateSessionSummary).not.toHaveBeenCalled();
+    expect(hoisted.saveSessionSummary).not.toHaveBeenCalled();
   });
 
   it('pre_tool Hook 阻断工具执行', async () => {

@@ -276,6 +276,7 @@ export async function handleThinking(
     }
 
     logError('流式调用异常（已达最大重试）', apiLastErr.message || '未知错误');
+    ctx.loopFailed = true;
     if (!ctx.content && bestPartialContent) {
       ctx.content = bestPartialContent;
       ctx.thinking = bestPartialThinking || ctx.thinking;

@@ -436,6 +436,8 @@ export interface LoopContext {
   verificationNudged?: boolean;
   /** 0.18.12：相同调用连续失败只提醒一次 */
   failureNudged?: boolean;
+  /** 0.18.24：本轮 run 是否失败/中止（用于跳过会话摘要） */
+  loopFailed?: boolean;
 }
 
 /** System Prompt 分区（支持 LLM Prefix Caching） */

@@ -621,6 +621,7 @@ export async function runAgentLoop(
       const WATCHDOG_MS = state.get<number>('loopWatchdogMs', 1_800_000);
       if (WATCHDOG_MS > 0 && Date.now() - ctx.startTime > WATCHDOG_MS) {
         logWarn(`看门狗触发: Agent Loop 运行超过 ${WATCHDOG_MS / 60000} 分钟，强制终止`);
+        ctx.loopFailed = true;
         callbacks.onDone(ctx.content || '（看门狗超时终止）', ctx.allToolRecords.length > 0 ? ctx.allToolRecords : undefined, makeStats(ctx));
         transition(ctx, S.TERMINATED);
         break;
@@ -718,6 +719,7 @@ default:
     // P1-E2 修复：catch 块也需快照，确保终止状态写入 state._loopContext
     snapshotLoopContext(ctx);
   } finally {
+    const failed = loopFailed || ctx.loopFailed === true;
     // 只有当前 run 才能清理；旧 run 的 finally 不得影响新 run。
     if (getActiveRun()?.runId === run.runId) {
       setSubAgentConfirmHandler(null);
@@ -726,7 +728,7 @@ default:
     endSessionMetrics(run.runId);
     // R123: 生成并保存会话摘要 — 供下一轮会话的 AI 参考
     try {
-      if (ctx.loopCount > 0 && ctx.messages.length > 2) {
+      if (!failed && ctx.loopCount > 0 && ctx.messages.length > 2) {
         const userMsg = ctx.messages.find(m => m.role === 'user')?.content || '';
         const totalTokens = ctx.totalEvalCount + ctx.totalPromptEvalCount;
         const summary = generateSessionSummary(userMsg, ctx.messages, ctx.allToolRecords, totalTokens);
@@ -736,7 +738,7 @@ default:
     cleanupAbortController(run.runId, run.abortController);
     // 正常完成时保留记忆提取 timer，让它真正执行；异常/中止时立即清理。
     // 下一轮 runAgentLoop 开始时也会统一清理上一轮 timer。
-    if (loopFailed) clearPendingMemoryTimers();
+    if (failed) clearPendingMemoryTimers();
     // P1-E4 修复：await 确保轨迹写入完成，避免应用立即关闭时丢失
     await flushAllTraces().catch(() => {});
   }
