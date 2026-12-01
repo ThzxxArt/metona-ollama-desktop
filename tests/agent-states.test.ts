@@ -659,6 +659,79 @@ describe('handleReflecting', () => {
     expect(ctx.messages.at(-1)?.content).toContain('[Harness]');
   });
 
+  it('修改后未验证时注入一次验证提示', async () => {
+    const ctx = makeCtx({
+      state: S.REFLECTING,
+      content: '已完成',
+      loopCount: 2,
+      allToolRecords: [
+        {
+          name: 'write_file',
+          arguments: { path: 'a.txt' },
+          result: { success: true },
+          status: 'success',
+          timestamp: 1,
+        },
+      ],
+    });
+    const cb = callbacks();
+    await handleReflecting(ctx, cb, null);
+    expect(ctx.state).toBe(S.THINKING);
+    expect(ctx.verificationNudged).toBe(true);
+    expect(ctx.messages.at(-1)?.content).toContain('[Harness 验证检查]');
+    expect(cb.onDone).not.toHaveBeenCalled();
+  });
+
+  it('修改后有验证时正常结束', async () => {
+    const ctx = makeCtx({
+      state: S.REFLECTING,
+      content: '已完成',
+      loopCount: 3,
+      allToolRecords: [
+        {
+          name: 'write_file',
+          arguments: { path: 'a.txt' },
+          result: { success: true },
+          status: 'success',
+          timestamp: 1,
+        },
+        {
+          name: 'read_file',
+          arguments: { path: 'a.txt' },
+          result: { success: true },
+          status: 'success',
+          timestamp: 2,
+        },
+      ],
+    });
+    const cb = callbacks();
+    await handleReflecting(ctx, cb, null);
+    expect(ctx.state).toBe(S.TERMINATED);
+    expect(cb.onDone).toHaveBeenCalled();
+  });
+
+  it('失败的修改不触发验证提示', async () => {
+    const ctx = makeCtx({
+      state: S.REFLECTING,
+      content: '失败说明',
+      loopCount: 2,
+      allToolRecords: [
+        {
+          name: 'write_file',
+          arguments: { path: 'a.txt' },
+          result: { success: false, error: 'denied' },
+          status: 'error',
+          timestamp: 1,
+        },
+      ],
+    });
+    const cb = callbacks();
+    await handleReflecting(ctx, cb, null);
+    expect(ctx.state).toBe(S.TERMINATED);
+    expect(ctx.verificationNudged).toBeUndefined();
+    expect(cb.onDone).toHaveBeenCalled();
+  });
+
   it('pre_completion Hook 未通过时仍完成', async () => {
     hoisted.executeHooks.mockResolvedValue({
       results: [{ passed: false, message: 'missing tests' }],

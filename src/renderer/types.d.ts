@@ -429,6 +429,8 @@ export interface LoopContext {
   compressedThisCycle: boolean;
   /** 0.18.9：空响应只补一次提示，避免模型空转 */
   emptyResponseNudged?: boolean;
+  /** 0.18.10：修改后未验证只提醒一次 */
+  verificationNudged?: boolean;
 }
 
 /** System Prompt 分区（支持 LLM Prefix Caching） */

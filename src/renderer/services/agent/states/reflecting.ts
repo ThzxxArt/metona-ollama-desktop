@@ -10,6 +10,7 @@ import { executeHooks } from '../../hooks.js';
 import { isAborted, scheduleMemoryExtraction } from '../runtime.js';
 import { S, transition } from '../state.js';
 import { makeStats } from '../stats.js';
+import { needsVerification, VERIFICATION_NUDGE } from '../harness-policy.js';
 import type { AgentCallbacks } from '../types.js';
 
 export async function handleReflecting(
@@ -31,7 +32,7 @@ export async function handleReflecting(
     return;
   }
 
-  // Harness：模型偶尔返回空内容。补一次明确的继续提示，而不是直接结束。
+  // Harness：空响应只补一次继续提示。
   if (!ctx.content.trim() && !ctx.emptyResponseNudged) {
     ctx.emptyResponseNudged = true;
     ctx.messages.push({
@@ -41,6 +42,15 @@ export async function handleReflecting(
       ephemeral: true,
     });
     logWarn('模型空响应，注入一次 Harness 继续提示');
+    transition(ctx, S.THINKING);
+    return;
+  }
+
+  // Harness：修改/命令执行后没有验证，只提醒一次。
+  if (!ctx.verificationNudged && needsVerification(ctx.allToolRecords)) {
+    ctx.verificationNudged = true;
+    ctx.messages.push({ role: 'user', content: VERIFICATION_NUDGE, ephemeral: true });
+    logWarn('修改后未验证，注入一次 Harness 验证提示');
     transition(ctx, S.THINKING);
     return;
   }
