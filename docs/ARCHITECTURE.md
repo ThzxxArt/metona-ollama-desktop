@@ -1,4 +1,4 @@
-# 架构说明（0.18.10）
+# 架构说明（0.18.11）
 
 ## 1. 分层
 
@@ -119,6 +119,13 @@ INIT → THINKING → PARSING → EXECUTING → OBSERVING
 - 最大输出 Token：Ollama `options.num_predict`；OpenAI `max_tokens` / `max_completion_tokens`；Anthropic `max_tokens`。
 - 滑动窗口 + LLM 结构化 JSON 摘要。
 - 压缩/记忆提取使用 `format` JSON Schema。
+
+上下文预算（0.18.11）：
+
+- OBSERVING 的工具消息上限、截断阈值、归档/诊断/检查点/临时消息清理周期集中在 `agent/harness-budget.ts`。
+- 压力分级：low 80 / medium 60 / high 40 / critical 30 条工具消息；high/critical 才截断旧工具结果（5000/3000 字符）。
+- 工具消息裁剪后重新计算压力，后续截断与合并使用最新快照。
+- 归档与截断保留最近尾部消息，避免破坏当前工具调用链。
 
 Harness 提示词分层（0.18.9）：
 

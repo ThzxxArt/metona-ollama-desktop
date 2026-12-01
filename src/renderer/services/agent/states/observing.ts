@@ -24,22 +24,21 @@ import { recordIteration } from '../../agent-metrics.js';
 import { executeHooks } from '../../hooks.js';
 import { isAborted } from '../runtime.js';
 import { S, transition } from '../state.js';
+import {
+  HARNESS_BUDGET,
+  getToolMessageLimit,
+  getToolTruncateLimit,
+  shouldMergeConsecutive,
+} from '../harness-budget.js';
 
 export async function handleObserving(ctx: LoopContext, _currentSession: ChatSession | null): Promise<void> {
   if (isAborted(ctx.runId)) return;
   const numCtx = getEffectiveNumCtx();
   let ctxStats = calculateContextStats(ctx.messages, numCtx);
-  const pressureInfo = ctxStats.pressureInfo;
+  const initialPressure = ctxStats.pressureInfo;
 
   {
-    const maxToolMsgs =
-      pressureInfo.level === 'critical'
-        ? 30
-        : pressureInfo.level === 'high'
-          ? 40
-          : pressureInfo.level === 'medium'
-            ? 60
-            : 80;
+    const maxToolMsgs = getToolMessageLimit(initialPressure.level);
     const toolIndices: number[] = [];
     for (let i = 0; i < ctx.messages.length; i++) {
       if (ctx.messages[i].role === 'tool') toolIndices.push(i);
@@ -79,14 +78,16 @@ export async function handleObserving(ctx: LoopContext, _currentSession: ChatSes
       if (toRemove.size > 0) ctx.messages = ctx.messages.filter((_, idx) => !toRemove.has(idx));
 
       logInfo(
-        `R91: 工具消息裁剪: ${toRemoveToolIndices.size} 条旧 tool 结果已移除, ${toRemove.size - toRemoveToolIndices.size} 条空 assistant 删除, ${toStripToolCalls.size} 条 assistant 移除 tool_calls (压力:${pressureInfo.level}, 保留上限 ${maxToolMsgs} 条)`,
+        `R91: 工具消息裁剪: ${toRemoveToolIndices.size} 条旧 tool 结果已移除, ${toRemove.size - toRemoveToolIndices.size} 条空 assistant 删除, ${toStripToolCalls.size} 条 assistant 移除 tool_calls (压力:${initialPressure.level}, 保留上限 ${maxToolMsgs} 条)`,
       );
     }
   }
 
   ctx.prevToolCalls = [...ctx.toolCalls];
 
+  // 工具消息裁剪后重新计算压力；后续所有策略必须使用最新压力，不能复用裁剪前的快照。
   ctxStats = calculateContextStats(ctx.messages, numCtx);
+  const pressureInfo = ctxStats.pressureInfo;
   recordTokenUsage(ctxStats.contentTokens, numCtx);
 
   if (ctxStats.compressDecision.shouldCompress && ctxStats.compressDecision.urgency === 'high') {
@@ -95,12 +96,17 @@ export async function handleObserving(ctx: LoopContext, _currentSession: ChatSes
     return;
   }
 
-  if (ctx.loopCount > 5 && ctx.loopCount % 3 === 0) {
-    const compactBefore = ctx.messages.length - 10;
+  if (ctx.loopCount >= HARNESS_BUDGET.archiveStartLoop && ctx.loopCount % HARNESS_BUDGET.archiveInterval === 0) {
+    const compactBefore = ctx.messages.length - HARNESS_BUDGET.archiveReserveTailMessages;
     let compactedCount = 0;
     for (let i = 0; i < ctx.messages.length && i < compactBefore; i++) {
       const m = ctx.messages[i];
-      if (m.role === 'tool' && m.content && m.content.length > 1500 && !m.content.startsWith('[工具结果已归档]')) {
+      if (
+        m.role === 'tool' &&
+        m.content &&
+        m.content.length > HARNESS_BUDGET.archiveMinChars &&
+        !m.content.startsWith('[工具结果已归档]')
+      ) {
         ctx.messages[i] = compactOldToolResult(m);
         compactedCount++;
       }
@@ -108,7 +114,7 @@ export async function handleObserving(ctx: LoopContext, _currentSession: ChatSes
     if (compactedCount > 0) logInfo(`R51: 工具结果归档: ${compactedCount} 条旧结果已精简为引用`);
   }
 
-  if (ctx.loopCount > 0 && ctx.loopCount % 15 === 0) {
+  if (ctx.loopCount > 0 && ctx.loopCount % HARNESS_BUDGET.diagnosticsInterval === 0) {
     try {
       const diag = collectDiagnostics();
       logInfo('R112: 诊断报告\n' + formatDiagnosticsReport(diag));
@@ -119,7 +125,7 @@ export async function handleObserving(ctx: LoopContext, _currentSession: ChatSes
     }
   }
 
-  if (ctx.loopCount > 0 && ctx.loopCount % 20 === 0) {
+  if (ctx.loopCount > 0 && ctx.loopCount % HARNESS_BUDGET.checkpointInterval === 0) {
     try {
       const taskGoal =
         state.get<string>('_lastUserMessage', '') || ctx.messages.find((m) => m.role === 'user')?.content || '';
@@ -134,10 +140,10 @@ export async function handleObserving(ctx: LoopContext, _currentSession: ChatSes
     logWarn('post_iteration hook 异常', String(err)),
   );
 
-  if (ctx.loopCount > 10 && ctx.loopCount % 5 === 0) {
+  if (ctx.loopCount >= HARNESS_BUDGET.truncateStartLoop && ctx.loopCount % HARNESS_BUDGET.truncateInterval === 0) {
     if (pressureInfo.level === 'high' || pressureInfo.level === 'critical') {
-      const maxLen = pressureInfo.level === 'critical' ? 3000 : 5000;
-      const truncateBefore = ctx.messages.length - 15;
+      const maxLen = getToolTruncateLimit(pressureInfo.level);
+      const truncateBefore = ctx.messages.length - HARNESS_BUDGET.truncateReserveTailMessages;
       let truncatedCount = 0;
       for (let i = 0; i < ctx.messages.length && i < truncateBefore; i++) {
         const m = ctx.messages[i];
@@ -155,8 +161,8 @@ export async function handleObserving(ctx: LoopContext, _currentSession: ChatSes
     }
   }
 
-  if (ctx.loopCount > 1 && ctx.loopCount % 10 === 0) {
-    if (ctxStats.usageRatio > 0.7) {
+  if (ctx.loopCount >= HARNESS_BUDGET.ephemeralStartLoop && ctx.loopCount % HARNESS_BUDGET.ephemeralInterval === 0) {
+    if (ctxStats.usageRatio > HARNESS_BUDGET.ephemeralUsageSkipRatio) {
       logInfo(`ephemeral 清理跳过: 上下文使用率 ${(ctxStats.usageRatio * 100).toFixed(0)}%, 压缩即将触发`);
     } else {
       const PRESERVE_PATTERNS = [/系统提示.*连续.*轮调用相同的工具/];
@@ -173,7 +179,7 @@ export async function handleObserving(ctx: LoopContext, _currentSession: ChatSes
     }
   }
 
-  if (pressureInfo.level === 'medium' || pressureInfo.level === 'high') {
+  if (shouldMergeConsecutive(pressureInfo.level)) {
     ctx.messages = mergeConsecutiveMessages(ctx.messages);
   }
 

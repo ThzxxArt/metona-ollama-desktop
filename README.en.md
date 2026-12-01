@@ -70,6 +70,8 @@
 > **0.18.9** unifies the Agent Loop and built-in prompts around a Harness contract: explicit execution protocol, runtime state, single security boundary, centralized compression/memory/sub-agent prompts, one-shot empty-response nudge, and a rewritten SOUL behavior guide. Upgrades in place from 0.18.8.
 >
 > **0.18.10** adds the Harness runtime verification loop: after a successful mutation/command without verification, it nudges once to read the file/diff/run tests before finishing. Upgrades in place from 0.18.9.
+>
+> **0.18.11** governs Harness context budgets: tool-message limits, truncation thresholds, and archive/diagnostics/checkpoint intervals now live in `harness-budget`, and OBSERVING refreshes the pressure snapshot after pruning instead of reusing the stale one. Upgrades in place from 0.18.10.
 
 ## Screenshots
 
@@ -93,11 +95,11 @@ Get the latest packages from [Releases](https://github.com/ThzxxArt/metona-ollam
 
 | Platform | Artifact | Notes |
 |---|---|---|
-| Windows x64 | `Metona.Ollama.Setup.v0.18.10.exe` | NSIS; unsigned, SmartScreen may warn |
-| Linux x64 | `Metona.Ollama.v0.18.10-x86_64.AppImage` | Portable; `chmod +x` then run |
-| Linux x64 | `metona-ollama_0.18.10_amd64.deb` | Debian / Ubuntu |
-| macOS x64 | `Metona.Ollama.v0.18.10-mac-x64.zip` | Unsigned, not notarized |
-| macOS arm64 | `Metona.Ollama.v0.18.10-mac-arm64.zip` | Apple Silicon |
+| Windows x64 | `Metona.Ollama.Setup.v0.18.11.exe` | NSIS; unsigned, SmartScreen may warn |
+| Linux x64 | `Metona.Ollama.v0.18.11-x86_64.AppImage` | Portable; `chmod +x` then run |
+| Linux x64 | `metona-ollama_0.18.11_amd64.deb` | Debian / Ubuntu |
+| macOS x64 | `Metona.Ollama.v0.18.11-mac-x64.zip` | Unsigned, not notarized |
+| macOS arm64 | `Metona.Ollama.v0.18.11-mac-arm64.zip` | Apple Silicon |
 
 Each release includes `SHA256SUMS.txt`. On macOS, if Gatekeeper blocks the app:
 
@@ -261,8 +263,8 @@ Stack: Electron 45 · TypeScript 6.0 · Vite 8 · Vitest 5 · `node:sqlite` · z
 ## Release
 
 ```bash
-git tag v0.18.10
-git push origin v0.18.10
+git tag v0.18.11
+git push origin v0.18.11
 ```
 
 GitHub Actions builds Windows / Linux / macOS artifacts, writes `SHA256SUMS.txt`, and creates the release.

@@ -248,6 +248,27 @@ describe('handleObserving', () => {
     expect(ctx.state).toBe(S.REFLECTING);
   });
 
+  it('工具裁剪后使用最新压力，不沿用裁剪前快照', async () => {
+    hoisted.calculateContextStats
+      .mockReturnValueOnce(stats({ pressureInfo: { level: 'medium' } }))
+      .mockReturnValue(stats({ pressureInfo: { level: 'low' } }));
+    const messages: OllamaMessage[] = [];
+    while (messages.length < 85) messages.push({ role: 'tool', content: 't' });
+    const ctx = makeCtx({ messages });
+    await handleObserving(ctx, null);
+    expect(hoisted.calculateContextStats).toHaveBeenCalledTimes(2);
+    expect(hoisted.mergeConsecutiveMessages).not.toHaveBeenCalled();
+  });
+
+  it('裁剪前低压力、裁剪后高压力时按最新压力合并', async () => {
+    hoisted.calculateContextStats
+      .mockReturnValueOnce(stats({ pressureInfo: { level: 'low' } }))
+      .mockReturnValue(stats({ pressureInfo: { level: 'medium' } }));
+    const ctx = makeCtx({ messages: [{ role: 'user', content: 'a' }] });
+    await handleObserving(ctx, null);
+    expect(hoisted.mergeConsecutiveMessages).toHaveBeenCalled();
+  });
+
   it('高紧急度压缩决策优先转换到 COMPRESSING', async () => {
     hoisted.calculateContextStats.mockReturnValue(
       stats({
