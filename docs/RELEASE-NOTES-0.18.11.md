@@ -46,11 +46,11 @@ OBSERVING 状态原先只在函数开头读取一次上下文压力。工具消�
 
 | 平台 | 文件 | SHA256 |
 |---|---|---|
-| Windows x64 | `Metona.Ollama.Setup.v0.18.11.exe` | `待 Release workflow 生成后回填` |
-| Linux x64 | `Metona.Ollama.v0.18.11-x86_64.AppImage` | `待 Release workflow 生成后回填` |
-| Linux x64 | `metona-ollama_0.18.11_amd64.deb` | `待 Release workflow 生成后回填` |
-| macOS x64 | `Metona.Ollama.v0.18.11-mac-x64.zip` | `待 Release workflow 生成后回填` |
-| macOS arm64 | `Metona.Ollama.v0.18.11-mac-arm64.zip` | `待 Release workflow 生成后回填` |
+| Windows x64 | `Metona.Ollama.Setup.v0.18.11.exe` | `d1f8e2ecfe4ab38e268c2cd44d0f9393c0e700ffa12c49a4cfc7c4fd8e6fc627` |
+| Linux x64 | `Metona.Ollama.v0.18.11-x86_64.AppImage` | `8c3e223ada9f4e6005b04039b4c831c8e0e038eae1b63d113d4e270f0a79b408` |
+| Linux x64 | `metona-ollama_0.18.11_amd64.deb` | `c29ab4864920c3fdac801b517d4f1c21ac2d260ebea84f9c1c43dd4812471fc2` |
+| macOS x64 | `Metona.Ollama.v0.18.11-mac-x64.zip` | `d21ae49087c71cf3cfe74b1fd9e97292d9838ef28d6e4667d7d2d32dccab91b1` |
+| macOS arm64 | `Metona.Ollama.v0.18.11-mac-arm64.zip` | `5bdaab051f76563d47e0fde7315e5da9c8e488da70c2a9cf12ea035b6bc58051` |
 
 官方汇总见 Release 附件 `SHA256SUMS.txt`。
 
