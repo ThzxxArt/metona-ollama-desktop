@@ -14,6 +14,7 @@
  */
 
 import { formatToolResultForModel } from './result-formatter.js';
+import { buildToolResultEnvelope } from './tool-result-envelope.js';
 import type { ChatMessage, OllamaMessage } from '../types.js';
 
 export function buildHistoryMessages(msgs: ChatMessage[], maxCount = 20): OllamaMessage[] {
@@ -68,7 +69,7 @@ export function buildHistoryMessages(msgs: ChatMessage[], maxCount = 20): Ollama
         result.push({
           role: 'tool',
           tool_name: tc.name,
-          content: `<<<TOOL_RESULT_START name="${tc.name}">>>\n${r92Header}\n${formattedResult}\n<<<TOOL_RESULT_END>>>`,
+          content: buildToolResultEnvelope(tc.name, formattedResult, r92Header),
         });
       }
     }

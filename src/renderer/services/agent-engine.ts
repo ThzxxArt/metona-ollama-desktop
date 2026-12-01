@@ -82,6 +82,7 @@ import {
   affectsWorkspace,
   invalidatePathCaches,
 } from './agent/tool-planning.js';
+import { buildToolResultEnvelope } from './tool-result-envelope.js';
 
 export { pathsConflict, validateToolArgsQuick } from './agent/tool-planning.js';
 
@@ -464,7 +465,7 @@ async function handleExecuting(
       const r92Header = `[工具:${record.name} 状态:${record.status} 耗时:${resultDuration}ms 大小:${sizeCategory}(${resultSize}字符)]`;
       ctx.messages.push({
         role: 'tool', tool_name: record.name,
-        content: `<<<TOOL_RESULT_START name="${record.name}">>>\n${r92Header}\n${formattedResult}\n<<<TOOL_RESULT_END>>>`
+        content: buildToolResultEnvelope(record.name, formattedResult, r92Header)
       });
       // 审计轨迹：按工具调用落一条 trace，缓冲写入 DB；失败自动降级 localStorage。
       void saveTrace({

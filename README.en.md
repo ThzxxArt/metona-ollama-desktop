@@ -80,6 +80,8 @@
 > **0.18.14** fixes third-party tool-message pairing: orphan tool messages and tool_calls with missing results are removed before sending, avoiding OpenAI / Anthropic 400 errors. Upgrades in place from 0.18.13.
 >
 > **0.18.15** fixes sub-agent tool-call integrity: multiple same-name calls in one turn are executed per index, sparse indexes are filtered, and aborts during tool execution report “aborted” instead of max loops. Upgrades in place from 0.18.14.
+>
+> **0.18.16** hardens tool-result envelopes: forged boundary markers in file/web/command output are escaped, and the main agent, history builder, and sub-agent share one envelope implementation. Upgrades in place from 0.18.15.
 
 ## Screenshots
 
@@ -103,11 +105,11 @@ Get the latest packages from [Releases](https://github.com/ThzxxArt/metona-ollam
 
 | Platform | Artifact | Notes |
 |---|---|---|
-| Windows x64 | `Metona.Ollama.Setup.v0.18.15.exe` | NSIS; unsigned, SmartScreen may warn |
-| Linux x64 | `Metona.Ollama.v0.18.15-x86_64.AppImage` | Portable; `chmod +x` then run |
-| Linux x64 | `metona-ollama_0.18.15_amd64.deb` | Debian / Ubuntu |
-| macOS x64 | `Metona.Ollama.v0.18.15-mac-x64.zip` | Unsigned, not notarized |
-| macOS arm64 | `Metona.Ollama.v0.18.15-mac-arm64.zip` | Apple Silicon |
+| Windows x64 | `Metona.Ollama.Setup.v0.18.16.exe` | NSIS; unsigned, SmartScreen may warn |
+| Linux x64 | `Metona.Ollama.v0.18.16-x86_64.AppImage` | Portable; `chmod +x` then run |
+| Linux x64 | `metona-ollama_0.18.16_amd64.deb` | Debian / Ubuntu |
+| macOS x64 | `Metona.Ollama.v0.18.16-mac-x64.zip` | Unsigned, not notarized |
+| macOS arm64 | `Metona.Ollama.v0.18.16-mac-arm64.zip` | Apple Silicon |
 
 Each release includes `SHA256SUMS.txt`. On macOS, if Gatekeeper blocks the app:
 
@@ -271,8 +273,8 @@ Stack: Electron 45 · TypeScript 6.0 · Vite 8 · Vitest 5 · `node:sqlite` · z
 ## Release
 
 ```bash
-git tag v0.18.15
-git push origin v0.18.15
+git tag v0.18.16
+git push origin v0.18.16
 ```
 
 GitHub Actions builds Windows / Linux / macOS artifacts, writes `SHA256SUMS.txt`, and creates the release.

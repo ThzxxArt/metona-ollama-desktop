@@ -13,6 +13,7 @@ import { validateToolPathArgs, setToolPathArg } from '../../shared/security/path
 import { LLM_RETRY_POLICY, createAbortError, isAbortError, runWithRetry } from './agent/request-supervisor.js';
 import { getThinkLevel } from './agent/prompt.js';
 import { buildSubAgentSystemPrompt } from './agent/prompt-registry.js';
+import { buildToolResultEnvelope as toolResultEnvelope } from './tool-result-envelope.js';
 import type { ToolResult, ToolCall, ToolDefinition, OllamaStreamChunk } from '../types.js';
 
 const SUB_AGENT_MAX_LOOPS = 10;    // 子代理最多 10 轮
@@ -78,11 +79,6 @@ export interface SubAgentOptions {
   needsConfirmation?: (toolName: string) => boolean;
   /** 工具执行器（由 tool-registry 注入，避免子代理反向 import） */
   executeTool?: (toolName: string, args: Record<string, unknown>) => Promise<ToolResult>;
-}
-
-/** 工具结果信封（统一格式，与主 Agent 的 R92 标准一致） */
-function toolResultEnvelope(toolName: string, payload: unknown): string {
-  return `<<<TOOL_RESULT_START name="${toolName}">>>\n${typeof payload === 'string' ? payload : JSON.stringify(payload)}\n<<<TOOL_RESULT_END>>>`;
 }
 
 /** 子代理文件路径参数校验统一委托 shared/security/path-policy。 */
