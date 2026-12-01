@@ -524,13 +524,13 @@ async function handleWebSearchSearxng(
   };
 
   // 构建单页请求 URL
-  const buildPageUrl = (pageno: number) => {
+  const buildPageUrl = (pageno: number, relaxed = false) => {
     const params = new URLSearchParams({ q: query });
     if (!isHtml) params.set('format', 'json');
-    if (engines) params.set('engines', engines);
-    if (language) params.set('language', language);
+    if (!relaxed && engines) params.set('engines', engines);
+    if (!relaxed && language) params.set('language', language);
     if (safesearch > 0) params.set('safesearch', String(safesearch));
-    if (effectiveTimeRange) params.set('time_range', effectiveTimeRange);
+    if (!relaxed && effectiveTimeRange) params.set('time_range', effectiveTimeRange);
     if (pageno > 1) params.set('pageno', String(pageno));
     return `${baseUrl}/search?${params.toString()}`;
   };
@@ -586,12 +586,13 @@ async function handleWebSearchSearxng(
     const allEngineNames = new Set<string>();
     const allUnresponsive: Array<[string, string]> = [];
     let pagesFetched = 0;
+    let relaxedFilters = false;
 
     for (let pageno = 1; pageno <= MAX_PAGES; pageno++) {
       // 已够，早退
       if (allResults.length >= effectiveMax) break;
 
-      const apiUrl = buildPageUrl(pageno);
+      const apiUrl = buildPageUrl(pageno, relaxedFilters);
       const headers = buildHeaders(apiUrl);
       let safe;
       try {
@@ -659,6 +660,19 @@ async function handleWebSearchSearxng(
       pagesFetched++;
       const pageResults = data.results || [];
       if (data.unresponsive_engines) allUnresponsive.push(...data.unresponsive_engines);
+
+      // 部分实例对 language/engines/time_range 组合会返回 0 条（例如 zh-CN）。
+      // 首屏空结果时放宽这些过滤重试一次，避免把“过滤太窄”误报成“没有结果”。
+      if (pageno === 1 && !relaxedFilters && pageResults.length === 0 && (engines || language || effectiveTimeRange)) {
+        relaxedFilters = true;
+        pageno--;
+        sendLog(
+          'warn',
+          '🔍 SearXNG 空结果，放宽语言/引擎/时间过滤重试',
+          `engines=${engines || '-'} language=${language || '-'} time=${effectiveTimeRange || '-'}`,
+        );
+        continue;
+      }
 
       let newCount = 0;
       for (const r of pageResults) {

@@ -64,6 +64,8 @@
 > **0.18.6** completes the remaining 0.18.5 P2 items: memory TTL importance decay, global memory injection for image-only messages, compressed-summary exclusion from token rounds, tool-execution trace auditing, startup `/models` request coalescing, concurrent cached model capability probing, and removal of the ineffective semantic tool filter. Upgrades in place from 0.18.5.
 >
 > **0.18.7** fixes the safe transport layer not decompressing gzip/deflate/br, which broke SearXNG JSON and produced garbled fetched pages, and decodes GBK/Big5 pages by response charset. Upgrades in place from 0.18.6.
+>
+> **0.18.8** fixes SearXNG returning empty results under narrow filters such as `language=zh-CN`: language defaults to auto-detect, and an empty first page retries once without language/engine/time filters. Upgrades in place from 0.18.7.
 
 ## Screenshots
 
@@ -87,11 +89,11 @@ Get the latest packages from [Releases](https://github.com/ThzxxArt/metona-ollam
 
 | Platform | Artifact | Notes |
 |---|---|---|
-| Windows x64 | `Metona.Ollama.Setup.v0.18.7.exe` | NSIS; unsigned, SmartScreen may warn |
-| Linux x64 | `Metona.Ollama.v0.18.7-x86_64.AppImage` | Portable; `chmod +x` then run |
-| Linux x64 | `metona-ollama_0.18.7_amd64.deb` | Debian / Ubuntu |
-| macOS x64 | `Metona.Ollama.v0.18.7-mac-x64.zip` | Unsigned, not notarized |
-| macOS arm64 | `Metona.Ollama.v0.18.7-mac-arm64.zip` | Apple Silicon |
+| Windows x64 | `Metona.Ollama.Setup.v0.18.8.exe` | NSIS; unsigned, SmartScreen may warn |
+| Linux x64 | `Metona.Ollama.v0.18.8-x86_64.AppImage` | Portable; `chmod +x` then run |
+| Linux x64 | `metona-ollama_0.18.8_amd64.deb` | Debian / Ubuntu |
+| macOS x64 | `Metona.Ollama.v0.18.8-mac-x64.zip` | Unsigned, not notarized |
+| macOS arm64 | `Metona.Ollama.v0.18.8-mac-arm64.zip` | Apple Silicon |
 
 Each release includes `SHA256SUMS.txt`. On macOS, if Gatekeeper blocks the app:
 
@@ -255,8 +257,8 @@ Stack: Electron 45 · TypeScript 6.0 · Vite 8 · Vitest 5 · `node:sqlite` · z
 ## Release
 
 ```bash
-git tag v0.18.7
-git push origin v0.18.7
+git tag v0.18.8
+git push origin v0.18.8
 ```
 
 GitHub Actions builds Windows / Linux / macOS artifacts, writes `SHA256SUMS.txt`, and creates the release.

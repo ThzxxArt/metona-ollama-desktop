@@ -624,6 +624,32 @@ describe('web_search SearXNG', () => {
     expect(String(r.error)).toContain('未返回任何结果');
   });
 
+  it('空结果时放宽语言/引擎过滤重试一次', async () => {
+    h.settings.set('searxng_engines', 'google,bing');
+    h.settings.set('searxng_language', 'zh-CN');
+    h.settings.set('searxng_time_range', 'month');
+    let calls = 0;
+    fetchMock.mockImplementation(async (url: string) => {
+      calls++;
+      if (calls === 1) return makeJsonResponse({ query: 'relax', results: [] });
+      return makeJsonResponse({
+        query: 'relax',
+        results: [{ title: 'relaxed', url: 'https://relax.test/1', content: 'ok', engine: 'google' }],
+      });
+    });
+    const r = await handleWebSearch({ query: 'relax', enhance_snippets: false, max_results: 10 });
+    expect(r.success).toBe(true);
+    expect(r.total).toBe(1);
+    expect(calls).toBeGreaterThanOrEqual(2);
+    const first = String(fetchMock.mock.calls[0][0]);
+    const second = String(fetchMock.mock.calls[1][0]);
+    expect(first).toContain('language=zh-CN');
+    expect(first).toContain('engines=google');
+    expect(second).not.toContain('language=');
+    expect(second).not.toContain('engines=');
+    expect(second).not.toContain('time_range=');
+  });
+
   it('首页 HTTP 失败返回 SearXNG 错误', async () => {
     fetchMock.mockResolvedValueOnce(makeJsonResponse({}, 502));
     const r = await handleWebSearch({ query: 'fail' });

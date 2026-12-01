@@ -13,7 +13,7 @@ const DEFAULTS = {
   enabled: false,
   url: '',
   engines: '',
-  language: 'zh-CN',
+  language: '',
   safesearch: 1,
   time_range: '',
   max_results: 0,
