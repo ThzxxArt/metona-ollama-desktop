@@ -40,11 +40,11 @@ state.set('_lastUserMessage', userContent);
 
 | 平台 | 文件 | SHA256 |
 |---|---|---|
-| Windows x64 | `Metona.Ollama.Setup.v0.18.27.exe` | `待 Release workflow 生成后回填` |
-| Linux x64 | `Metona.Ollama.v0.18.27-x86_64.AppImage` | `待 Release workflow 生成后回填` |
-| Linux x64 | `metona-ollama_0.18.27_amd64.deb` | `待 Release workflow 生成后回填` |
-| macOS x64 | `Metona.Ollama.v0.18.27-mac-x64.zip` | `待 Release workflow 生成后回填` |
-| macOS arm64 | `Metona.Ollama.v0.18.27-mac-arm64.zip` | `待 Release workflow 生成后回填` |
+| Windows x64 | `Metona.Ollama.Setup.v0.18.27.exe` | `b3db034a3283aa09198453330d5a22eecb2f607c1f8dc06e93ccbc18fe0d7982` |
+| Linux x64 | `Metona.Ollama.v0.18.27-x86_64.AppImage` | `804c184985e9419d7c125f2277077c52e8d4585175edcb1edf1121517f1c81bf` |
+| Linux x64 | `metona-ollama_0.18.27_amd64.deb` | `d5d6a0f2225b3fbed63c59463092f48c24291dcfe1c5b38dba642be39b83d618` |
+| macOS x64 | `Metona.Ollama.v0.18.27-mac-x64.zip` | `eb35b4ad78c641f02edce3b308ddcd9f957e075c0e4bf4d38d77e4fecdb238a0` |
+| macOS arm64 | `Metona.Ollama.v0.18.27-mac-arm64.zip` | `8848816178b2e68d7b05141f82abb509b45345fd9f437f9f727fb9832e0fe54c` |
 
 官方汇总见 Release 附件 `SHA256SUMS.txt`。
 
