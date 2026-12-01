@@ -18,6 +18,8 @@ export const SIDE_EFFECT_TOOLS = new Set([
   'git',
   'compress',
   'browser',
+  // 子代理可能执行写操作，且耗时不可预测；不能命中缓存或同轮去重。
+  'spawn_task',
 ]);
 
 const TOOL_TIMEOUT_MAP: Record<
@@ -39,8 +41,12 @@ const TOOL_TIMEOUT_MAP: Record<
   compress: { base: 60_000, grade: 'slow', description: '压缩' },
   browser: { base: 60_000, grade: 'slow', description: '浏览器控制' },
   download_file: { base: 900_000, grade: 'long', description: '下载文件' },
+  spawn_task: { base: 315_000, grade: 'long', description: '子代理委派（跟随 subAgentTimeout）' },
   default: { base: 60_000, grade: 'medium', description: '默认工具' },
 };
+
+/** 子代理自身超时后留出的回传余量。 */
+const SUB_AGENT_TIMEOUT_MARGIN_MS = 15_000;
 
 export function getAdjustedToolTimeout(toolName: string, args: Record<string, unknown>): number {
   const config = TOOL_TIMEOUT_MAP[toolName] ?? TOOL_TIMEOUT_MAP.default;
@@ -57,6 +63,12 @@ export function getAdjustedToolTimeout(toolName: string, args: Record<string, un
     // 0 = 不设工具级超时（默认）；由 Agent 看门狗与用户停止兜底。
     const commandTimeout = state.get<number>('commandTimeout', 0);
     timeout = commandTimeout > 0 ? commandTimeout : 0;
+  }
+
+  if (toolName === 'spawn_task') {
+    // 子代理内部先超时并返回 partial 结果；工具层只做返回余量后的兜底。
+    const subAgentTimeout = state.get<number>('subAgentTimeout', 300_000);
+    timeout = subAgentTimeout > 0 ? subAgentTimeout + SUB_AGENT_TIMEOUT_MARGIN_MS : 0;
   }
 
   if (toolName === 'web_fetch' && args.url) {
@@ -327,6 +339,8 @@ const WORKSPACE_MUTATING_TOOLS = new Set([
   'download_file',
   'compress',
   'run_command',
+  // 子代理可能写工作区，成功后应让 main agent 的路径缓存失效。
+  'spawn_task',
 ]);
 
 /**

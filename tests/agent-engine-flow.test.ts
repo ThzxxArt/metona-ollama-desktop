@@ -851,6 +851,20 @@ describe('runAgentLoop 补充分支', () => {
     expect(hoisted.executeTool).toHaveBeenCalledWith('read_file', { path: 'b.txt' });
   });
 
+  it('spawn_task 不命中缓存，跨轮重复委派会再次执行', async () => {
+    let call = 0;
+    const chatStream = vi.fn(async (_params: any, onChunk: any) => {
+      call++;
+      if (call === 1 || call === 2) onChunk(toolChunk('spawn_task', { task: 'same task' }));
+      else onChunk(finalChunk('done'));
+    });
+    state.set(KEYS.API, makeApi(chatStream));
+    await runAgentLoop('delegate', [], [], makeCallbacks());
+
+    const spawnCalls = hoisted.executeTool.mock.calls.filter(([name]) => name === 'spawn_task');
+    expect(spawnCalls).toHaveLength(2);
+  });
+
   it('沙箱标准化路径后替换工具参数', async () => {
     setWorkspaceDirPath('/ws');
     let call = 0;

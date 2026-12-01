@@ -86,6 +86,8 @@
 > **0.18.17** fixes historical tool pairing: only tool_calls with results are kept, calls with missing results are removed, and empty assistant messages no longer enter history. Upgrades in place from 0.18.16.
 >
 > **0.18.18** adds a sub-agent context budget: trims the oldest tool round-trips at 80% of num_ctx, preserving system, initial task, and the latest two groups so small contexts do not lose the system prompt. Upgrades in place from 0.18.17.
+>
+> **0.18.19** governs the spawn_task lifecycle: the tool-level timeout follows the sub-agent timeout with a 15s margin, results are no longer cached, and a successful sub-agent invalidates the main agent's path cache. Upgrades in place from 0.18.18.
 
 ## Screenshots
 
@@ -109,11 +111,11 @@ Get the latest packages from [Releases](https://github.com/ThzxxArt/metona-ollam
 
 | Platform | Artifact | Notes |
 |---|---|---|
-| Windows x64 | `Metona.Ollama.Setup.v0.18.18.exe` | NSIS; unsigned, SmartScreen may warn |
-| Linux x64 | `Metona.Ollama.v0.18.18-x86_64.AppImage` | Portable; `chmod +x` then run |
-| Linux x64 | `metona-ollama_0.18.18_amd64.deb` | Debian / Ubuntu |
-| macOS x64 | `Metona.Ollama.v0.18.18-mac-x64.zip` | Unsigned, not notarized |
-| macOS arm64 | `Metona.Ollama.v0.18.18-mac-arm64.zip` | Apple Silicon |
+| Windows x64 | `Metona.Ollama.Setup.v0.18.19.exe` | NSIS; unsigned, SmartScreen may warn |
+| Linux x64 | `Metona.Ollama.v0.18.19-x86_64.AppImage` | Portable; `chmod +x` then run |
+| Linux x64 | `metona-ollama_0.18.19_amd64.deb` | Debian / Ubuntu |
+| macOS x64 | `Metona.Ollama.v0.18.19-mac-x64.zip` | Unsigned, not notarized |
+| macOS arm64 | `Metona.Ollama.v0.18.19-mac-arm64.zip` | Apple Silicon |
 
 Each release includes `SHA256SUMS.txt`. On macOS, if Gatekeeper blocks the app:
 
@@ -277,8 +279,8 @@ Stack: Electron 45 · TypeScript 6.0 · Vite 8 · Vitest 5 · `node:sqlite` · z
 ## Release
 
 ```bash
-git tag v0.18.18
-git push origin v0.18.18
+git tag v0.18.19
+git push origin v0.18.19
 ```
 
 GitHub Actions builds Windows / Linux / macOS artifacts, writes `SHA256SUMS.txt`, and creates the release.

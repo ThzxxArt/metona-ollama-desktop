@@ -76,6 +76,15 @@ describe('getAdjustedToolTimeout', () => {
     expect(getAdjustedToolTimeout('write_file', { content: 'x'.repeat(100_001) })).toBe(30_000);
     expect(getAdjustedToolTimeout('write_file', { content: 'small' })).toBe(15_000);
   });
+
+  it('spawn_task 跟随子代理超时并留出回传余量', () => {
+    state.set('subAgentTimeout', 300_000);
+    expect(getAdjustedToolTimeout('spawn_task', {})).toBe(315_000);
+    state.set('subAgentTimeout', 9_000);
+    expect(getAdjustedToolTimeout('spawn_task', {})).toBe(24_000);
+    state.set('subAgentTimeout', 0);
+    expect(getAdjustedToolTimeout('spawn_task', {})).toBe(0);
+  });
 });
 
 describe('executeToolWithTimeout', () => {
@@ -291,6 +300,7 @@ describe('工具缓存', () => {
   it('副作用工具集合包含写操作', () => {
     expect(SIDE_EFFECT_TOOLS.has('write_file')).toBe(true);
     expect(SIDE_EFFECT_TOOLS.has('run_command')).toBe(true);
+    expect(SIDE_EFFECT_TOOLS.has('spawn_task')).toBe(true);
     expect(SIDE_EFFECT_TOOLS.has('read_file')).toBe(false);
   });
 });
@@ -305,6 +315,7 @@ describe('工具缓存失效 — 工作区写操作', () => {
       'download_file',
       'compress',
       'run_command',
+      'spawn_task',
     ]) {
       expect(affectsWorkspace(name, {}), name).toBe(true);
     }
