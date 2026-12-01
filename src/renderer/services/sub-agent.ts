@@ -14,6 +14,7 @@ import { LLM_RETRY_POLICY, createAbortError, isAbortError, runWithRetry } from '
 import { getThinkLevel } from './agent/prompt.js';
 import { buildSubAgentSystemPrompt } from './agent/prompt-registry.js';
 import { buildToolResultEnvelope as toolResultEnvelope } from './tool-result-envelope.js';
+import { trimSubAgentMessages, type SubAgentMessage } from './sub-agent-context.js';
 import type { ToolResult, ToolCall, ToolDefinition, OllamaStreamChunk } from '../types.js';
 
 const SUB_AGENT_MAX_LOOPS = 10;    // 子代理最多 10 轮
@@ -109,12 +110,7 @@ export async function executeSubAgent(
 
   const systemPrompt = buildSubAgentSystemPrompt({ permission, toolNames, context });
 
-  const messages: Array<{
-    role: 'user' | 'assistant' | 'system' | 'tool';
-    content: string;
-    tool_calls?: ToolCall[];
-    tool_name?: string;
-  }> = [
+  const messages: SubAgentMessage[] = [
     { role: 'system', content: systemPrompt },
     { role: 'user', content: task }
   ];
@@ -154,6 +150,11 @@ export async function executeSubAgent(
       if (subAgentAC.signal.aborted) {
         logWarn('子 Agent 已中止', `${loopCount} 轮`);
         return { success: true, content: '子任务执行已中止', loops: loopCount, duration: Date.now() - startTime, partial: true };
+      }
+
+      const trimmed = trimSubAgentMessages(messages, numCtx);
+      if (trimmed > 0) {
+        logWarn('子 Agent 上下文裁剪', `移除 ${trimmed} 条旧消息，剩余 ${messages.length} 条（num_ctx=${numCtx}）`);
       }
 
       let content = '';

@@ -374,6 +374,33 @@ describe('子代理工具执行与确认', () => {
     expect(result).toMatchObject({ success: true, content: 'done' });
     expect(executeTool).toHaveBeenCalledWith('read_file', { path: '/ws/a.txt' });
   });
+
+  it('上下文超预算时裁剪最旧工具往返', async () => {
+    state.set(KEYS.NUM_CTX, 1000);
+    let call = 0;
+    const chatStream = vi.fn(async (_params: any, onChunk: any) => {
+      call++;
+      if (call <= 3) {
+        onChunk({
+          message: {
+            tool_calls: [{ function: { name: 'read_file', arguments: { path: `${call}.txt` } } }],
+          },
+        });
+      } else {
+        onChunk({ message: { content: 'done' } });
+      }
+    });
+    state.set(KEYS.API, makeApi(chatStream));
+    const executeTool = vi.fn(async () => ({ success: true, content: 'x'.repeat(8000) }));
+    const result = await executeSubAgent('task', undefined, baseOptions({ executeTool, maxLoops: 10 }));
+
+    expect(result).toMatchObject({ success: true, content: 'done' });
+    const lastMessages = (chatStream.mock.calls[3][0] as Record<string, any>).messages as Array<Record<string, any>>;
+    expect(lastMessages.length).toBeLessThanOrEqual(6);
+    expect(lastMessages[0].role).toBe('system');
+    expect(lastMessages[1]).toEqual({ role: 'user', content: 'task' });
+    expect(lastMessages.filter((m) => m.role === 'tool').length).toBeLessThanOrEqual(2);
+  });
 });
 
 // ═══════════════════════════════════════════════════════════════

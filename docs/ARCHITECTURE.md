@@ -1,4 +1,4 @@
-# 架构说明（0.18.17）
+# 架构说明（0.18.18）
 
 ## 1. 分层
 
@@ -146,6 +146,7 @@ Harness 提示词分层（0.18.9）：
 - 工具结果统一走 `services/tool-result-envelope.ts`：转义文件/网页/命令输出中的伪造 `TOOL_RESULT_START/END` 边界，防止提前关闭信封。
 - 历史构建只为有结果的 `tool_call` 注入 `tool_calls`，缺失结果的调用与空 assistant 不进入历史。
 - 子代理工具调用按 provider `index` 聚合，同轮同名调用分别执行；工具执行期间中止返回“子任务执行已中止”。
+- 子代理上下文按 `num_ctx` 的 80% 裁剪最旧 assistant/tool 组，保留 system、初始 task 与最近两组。
 
 ## 5. 工具系统
 
