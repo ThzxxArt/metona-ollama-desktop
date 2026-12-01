@@ -136,6 +136,19 @@ function persistMetricsHistory(): void {
   }
 }
 
+/** 规范化备份/存储中的工具调用明细，避免恢复后工具热力图与成功率丢失。 */
+function normalizeMetricToolCalls(value: unknown): SessionMetrics['toolCalls'] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === 'object')
+    .slice(0, 200)
+    .map((entry) => ({
+      name: String(entry.name || 'unknown'),
+      status: String(entry.status || 'unknown'),
+      ...(typeof entry.duration === 'number' ? { duration: entry.duration } : {}),
+    }));
+}
+
 /** R84: 从 localStorage 恢复度量历史 */
 export function loadMetricsHistory(): void {
   try {
@@ -162,7 +175,7 @@ export function loadMetricsHistory(): void {
         startTime: item.timestamp ? item.timestamp - (item.duration || 0) : 0,
         endTime: item.timestamp || 0,
         totalIterations: item.iterations || 0,
-        toolCalls: Array.isArray(item.toolCalls) ? item.toolCalls.slice(0, 200) : [],
+        toolCalls: normalizeMetricToolCalls(item.toolCalls),
         totalInputTokens: item.inputTokens || 0,
         totalOutputTokens: item.outputTokens || 0,
         errorPatterns: item.errorPatterns || [],
@@ -205,7 +218,7 @@ export function restoreMetricsBackup(data: Array<Record<string, unknown>>): void
         startTime: item.timestamp ? Number(item.timestamp) - Number(item.duration || 0) : 0,
         endTime: Number(item.timestamp || 0),
         totalIterations: Number(item.iterations || 0),
-        toolCalls: [],
+        toolCalls: normalizeMetricToolCalls(item.toolCalls),
         totalInputTokens: Number(item.inputTokens || 0),
         totalOutputTokens: Number(item.outputTokens || 0),
         errorPatterns: Array.isArray(item.errorPatterns) ? (item.errorPatterns as string[]) : [],

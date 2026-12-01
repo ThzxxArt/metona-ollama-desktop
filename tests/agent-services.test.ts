@@ -585,6 +585,30 @@ describe('agent-metrics', () => {
     expect(getMetricsHistory()[0].sessionId).toBe('s50');
   });
 
+  it('备份恢复保留工具调用明细', () => {
+    restoreMetricsBackup([
+      {
+        sessionId: 's1',
+        model: 'm',
+        iterations: 1,
+        inputTokens: 10,
+        outputTokens: 5,
+        timestamp: 100,
+        toolCalls: [
+          { name: 'read_file', status: 'success', duration: 12 },
+          { name: 'write_file', status: 'error', duration: 30 },
+          { name: 'search_files', status: 'cancelled' },
+        ],
+      },
+    ]);
+
+    const calls = getMetricsHistory()[0].toolCalls;
+    expect(calls).toHaveLength(3);
+    expect(calls[0]).toMatchObject({ name: 'read_file', status: 'success', duration: 12 });
+    expect(calls[1]).toMatchObject({ name: 'write_file', status: 'error', duration: 30 });
+    expect(calls[2]).toMatchObject({ name: 'search_files', status: 'cancelled' });
+  });
+
   it('loadMetricsHistory 从 localStorage 恢复', () => {
     localStorage.setItem(
       '_metona_agent_metrics',
