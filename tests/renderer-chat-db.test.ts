@@ -161,6 +161,56 @@ describe('ChatDB 桌面端仓储', () => {
     await expect(repo.getSession('missing')).resolves.toBeNull();
   });
 
+  it('getSession 忽略损坏的 images/tool_calls JSON', async () => {
+    db.getSession.mockResolvedValueOnce({
+      id: 's1',
+      title: 't',
+      model: 'm',
+      created_at: 1,
+      updated_at: 2,
+    });
+    db.getMessages.mockResolvedValueOnce([
+      {
+        id: 'm1',
+        session_id: 's1',
+        role: 'assistant',
+        content: 'bad json',
+        thinking: null,
+        images: '{broken',
+        tool_calls: 'not-json',
+        tool_name: null,
+        attachments: null,
+        eval_count: null,
+        prompt_eval_count: null,
+        total_duration: null,
+        created_at: 10,
+      },
+      {
+        id: 'm2',
+        session_id: 's1',
+        role: 'user',
+        content: 'ok',
+        thinking: null,
+        images: null,
+        tool_calls: null,
+        tool_name: null,
+        attachments: null,
+        eval_count: null,
+        prompt_eval_count: null,
+        total_duration: null,
+        created_at: 11,
+      },
+    ]);
+
+    const repo = new ChatDB();
+    const s = await repo.getSession('s1');
+    expect(s?.messages).toHaveLength(2);
+    expect(s?.messages[0]).toMatchObject({ content: 'bad json' });
+    expect(s?.messages[0].images).toBeUndefined();
+    expect(s?.messages[0].toolCalls).toBeUndefined();
+    expect(s?.messages[1]).toMatchObject({ content: 'ok' });
+  });
+
   it('getAllSessions 聚合消息并按更新时间排序', async () => {
     db.getAllSessionsData.mockResolvedValueOnce({
       sessions: [

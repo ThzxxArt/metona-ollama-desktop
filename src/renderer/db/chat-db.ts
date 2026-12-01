@@ -12,6 +12,16 @@ interface VideoMeta {
   duration: number;
 }
 
+/** 容错解析数据库 JSON 字段：损坏时降级为空，避免整条会话加载失败。 */
+function parseJsonSafe<T>(raw: unknown): T | undefined {
+  if (typeof raw !== 'string' || raw.length === 0) return undefined;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return undefined;
+  }
+}
+
 /** 桌面端 DB 桥接 */
 function dbBridge() {
   const bridge = window.metonaDesktop;
@@ -89,12 +99,12 @@ export class ChatDB {
       content: (r.content as string) || '',
       timestamp: r.created_at as number,
       think: (r.thinking as string) || undefined,
-      images: r.images ? JSON.parse(r.images as string) : undefined,
+      images: parseJsonSafe<string[]>(r.images),
       eval_count: (r.eval_count as number) || undefined,
       prompt_eval_count: (r.prompt_eval_count as number) || undefined,
       prompt_eval_cached_count: (r.prompt_eval_cached_count as number) || undefined,
       total_duration: (r.total_duration as number) || undefined,
-      toolCalls: r.tool_calls ? JSON.parse(r.tool_calls as string) : undefined,
+      toolCalls: parseJsonSafe<NonNullable<ChatMessage['toolCalls']>>(r.tool_calls),
       ...(att.compressed && { compressed: true as const }),
       ...(att.files?.length && { files: att.files }),
       ...(att.videos?.length && { _videos: att.videos }),
