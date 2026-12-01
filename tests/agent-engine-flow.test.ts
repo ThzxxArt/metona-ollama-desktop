@@ -341,6 +341,10 @@ describe('runAgentLoop 工具执行', () => {
     hoisted.needsConfirmation.mockImplementation((name: string) => name === 'write_file');
     const saveToolAudit = vi.fn(async () => ({ success: true }));
     (window as unknown as { metonaDesktop: unknown }).metonaDesktop = { db: { saveToolAudit } };
+    hoisted.executeTool.mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return { success: true };
+    });
     let call = 0;
     const chatStream = vi.fn(async (_params: any, onChunk: any) => {
       call++;
@@ -360,8 +364,11 @@ describe('runAgentLoop 工具执行', () => {
         session_id: 'session-1',
         tool_name: 'write_file',
         result_status: 'success',
+        duration_ms: expect.any(Number),
       }),
     );
+    const audit = saveToolAudit.mock.calls[0][0] as { duration_ms: number };
+    expect(audit.duration_ms).toBeGreaterThanOrEqual(10);
   });
 
   it('用户拒绝确认时不执行工具并上报取消', async () => {

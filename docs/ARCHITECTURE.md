@@ -1,4 +1,4 @@
-# 架构说明（0.18.22）
+# 架构说明（0.18.23）
 
 ## 1. 分层
 
@@ -151,6 +151,7 @@ Harness 提示词分层（0.18.9）：
 - `limited_write` / `full_write` 的 `spawn_task` 成功后进入 Harness 验证闭环；`readonly` 不触发。
 - 工具消息裁剪按位置精简 `tool_calls`，只删除被裁结果对应的调用，避免孤立 tool 消息。
 - 子代理失败结果保留 `run_command`/`git` 的 stdout/stderr/exitCode，并统一走 8000 字符截断。
+- 工具调用记录 `durationMs`，结果头、Agent metrics 与工具审计使用真实耗时；历史旧数据无耗时时显示“未知”。
 
 ## 5. 工具系统
 

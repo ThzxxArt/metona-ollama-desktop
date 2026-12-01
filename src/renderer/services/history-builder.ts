@@ -71,10 +71,10 @@ export function buildHistoryMessages(msgs: ChatMessage[], maxCount = 20): Ollama
       if (!tc.result) continue;
       const formattedResult = formatToolResultForModel(tc.name, tc.result);
       // R92: 工具结果格式标准化 — 添加统一头信息 + 数据边界标记
-      const resultDuration = Date.now() - tc.timestamp;
+      const resultDuration = typeof tc.durationMs === 'number' ? `${tc.durationMs}ms` : '未知';
       const resultSize = formattedResult.length;
       const sizeCategory = resultSize > 10000 ? 'large' : resultSize > 2000 ? 'medium' : 'small';
-      const r92Header = `[工具:${tc.name} 状态:${tc.status} 耗时:${resultDuration}ms 大小:${sizeCategory}(${resultSize}字符)]`;
+      const r92Header = `[工具:${tc.name} 状态:${tc.status} 耗时:${resultDuration} 大小:${sizeCategory}(${resultSize}字符)]`;
       result.push({
         role: 'tool',
         tool_name: tc.name,

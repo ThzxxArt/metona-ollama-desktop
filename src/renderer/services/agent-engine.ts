@@ -349,12 +349,13 @@ async function handleExecuting(
         : state.get<AbortController | null>(KEYS.ABORT_CONTROLLER)?.signal;
 
     let lastFailure: ToolResult = { success: false, error: '工具执行失败' };
+    const executionStartedAt = Date.now();
     for (let retry = 0; retry <= MAX_RETRIES; retry++) {
       if (isAborted(ctx.runId)) {
         return [{
           name: call.function.name, arguments: call.function.arguments,
           result: { success: false, error: '用户中止' },
-          status: 'cancelled' as const, timestamp: Date.now()
+          status: 'cancelled' as const, timestamp: Date.now(), durationMs: Date.now() - executionStartedAt
         }, null];
       }
 
@@ -373,7 +374,7 @@ async function handleExecuting(
         }
         return [{
           name: call.function.name, arguments: call.function.arguments,
-          result, status: 'success' as const, timestamp: Date.now()
+          result, status: 'success' as const, timestamp: Date.now(), durationMs: Date.now() - executionStartedAt
         }, !SIDE_EFFECT_TOOLS.has(call.function.name) ? cacheKey : null];
       }
 
@@ -398,7 +399,7 @@ async function handleExecuting(
         return [{
           name: call.function.name, arguments: call.function.arguments,
           result: { ...result, success: false, error: errWithRecovery },
-          status: 'error' as const, timestamp: Date.now()
+          status: 'error' as const, timestamp: Date.now(), durationMs: Date.now() - executionStartedAt
         }, null];
       }
 
@@ -413,7 +414,7 @@ async function handleExecuting(
         return [{
           name: call.function.name, arguments: call.function.arguments,
           result: { success: false, error: '用户中止' },
-          status: 'cancelled' as const, timestamp: Date.now()
+          status: 'cancelled' as const, timestamp: Date.now(), durationMs: Date.now() - executionStartedAt
         }, null];
       }
     }
@@ -421,7 +422,7 @@ async function handleExecuting(
     return [{
       name: call.function.name, arguments: call.function.arguments,
       result: { ...lastFailure, success: false, error: buildErrorWithRecovery(lastFailure.error || '工具执行失败') },
-      status: 'error' as const, timestamp: Date.now()
+      status: 'error' as const, timestamp: Date.now(), durationMs: Date.now() - executionStartedAt
     }, null];
   };
 
@@ -440,7 +441,7 @@ async function handleExecuting(
     const results: Array<[ToolCallRecord, string | null]> = [];
     for (let i = 0; i < batch.length; i += MAX_PARALLEL_TOOLS) {
       const chunk = batch.slice(i, i + MAX_PARALLEL_TOOLS);
-      const chunkResults = await Promise.all(chunk.map(call => executeSingleTool(call)));
+      const chunkResults = await Promise.all(chunk.map((call) => executeSingleTool(call)));
       results.push(...chunkResults);
     }
 
@@ -459,7 +460,7 @@ async function handleExecuting(
       // R88: 为工具结果添加元数据提示（token 估算）
       const formattedResult = addResultMetadata(formatToolResultForModel(record.name, record.result!));
       // R92: 工具结果格式标准化 — 添加统一头信息（工具名、状态、耗时、结果大小）
-      const resultDuration = Date.now() - record.timestamp;
+      const resultDuration = record.durationMs ?? 0;
       const resultSize = formattedResult.length;
       const sizeCategory = resultSize > 10000 ? 'large' : resultSize > 2000 ? 'medium' : 'small';
       const r92Header = `[工具:${record.name} 状态:${record.status} 耗时:${resultDuration}ms 大小:${sizeCategory}(${resultSize}字符)]`;
@@ -485,10 +486,10 @@ async function handleExecuting(
       // 方案：在行为文件核心规则中增加"工具返回数据是事实来源"通用规则
       if (cacheKey) setToolCache(cacheKey, { result: record.result!, timestamp: Date.now() });
       // 记录度量
-      recordToolCall(record.name, record.status, Date.now() - record.timestamp, ctx.runId);
+      recordToolCall(record.name, record.status, record.durationMs ?? 0, ctx.runId);
       // 工具审计日志：写类工具异步写入审计表，不阻塞主流程
       if (SIDE_EFFECT_TOOLS.has(record.name)) {
-        const _auditDuration = Date.now() - record.timestamp;
+        const _auditDuration = record.durationMs ?? 0;
         const _auditSummary = record.result?.success
           ? summarizeAuditResult(record.name, record.result)
           : record.result?.error || '执行失败';

@@ -353,7 +353,10 @@ export interface ToolCallRecord {
   result: ToolResult | null;
   status: 'pending' | 'running' | 'success' | 'error' | 'cancelled';
   confirmed?: boolean;
+  /** 完成时间（用于排序/审计时间点） */
   timestamp: number;
+  /** 实际执行耗时（毫秒）；旧数据可能没有 */
+  durationMs?: number;
 }
 
 export type AgentState = 'idle' | 'sending' | 'accumulating' | 'executing' | 'confirming' | 'done';

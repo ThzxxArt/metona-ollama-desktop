@@ -66,6 +66,7 @@ describe('buildHistoryMessages — 历史消息构建', () => {
             result: { success: true, path: 'a.txt', content: 'hello' },
             status: 'success',
             timestamp: Date.now(),
+            durationMs: 123,
           },
         ],
       }),
@@ -78,7 +79,29 @@ describe('buildHistoryMessages — 历史消息构建', () => {
     const toolMsg = out.find((m) => m.role === 'tool')!;
     expect(toolMsg.content).toContain('<<<TOOL_RESULT_START name="read_file">>>');
     expect(toolMsg.content).toContain('<<<TOOL_RESULT_END>>>');
+    expect(toolMsg.content).toContain('耗时:123ms');
     expect(toolMsg.tool_name).toBe('read_file');
+  });
+
+  it('旧记录没有 durationMs 时显示未知，而不是巨大的时间差', () => {
+    const msgs = [
+      userMsg('读'),
+      assistantMsg('', {
+        toolCalls: [
+          {
+            name: 'read_file',
+            arguments: { path: 'a' },
+            result: { success: true, content: 'x' },
+            status: 'success',
+            timestamp: Date.now() - 86_400_000,
+          },
+        ],
+      }),
+      userMsg('当前轮'),
+    ];
+    const out = buildHistoryMessages(msgs, 30);
+    const toolMsg = out.find((m) => m.role === 'tool')!;
+    expect(toolMsg.content).toContain('耗时:未知');
   });
 
   it('无结果的 toolCalls 不会留下孤立调用', () => {
