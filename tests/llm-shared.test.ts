@@ -4,6 +4,7 @@ import {
   normalizeMessages,
   parseToolArguments,
   providerHeaders,
+  repairToolMessagePairs,
   toAnthropicMessages,
   toAnthropicTools,
   toOpenAIMessages,
@@ -49,7 +50,7 @@ describe('LLM 共享转换边界', () => {
     expect(normalized[1].tool_call_id).toBe('call_real_1');
   });
 
-  it('OpenAI 转换覆盖无图片、无 tool_calls 与孤立 tool 消息', () => {
+  it('OpenAI 转换丢弃孤立 tool 消息', () => {
     const converted = toOpenAIMessages(
       normalizeMessages([
         { role: 'assistant', content: 'plain' },
@@ -57,13 +58,13 @@ describe('LLM 共享转换边界', () => {
         { role: 'tool', content: 'orphan', tool_name: 'missing' },
       ]),
     );
-    expect(converted[0]).toEqual({ role: 'assistant', content: 'plain' });
-    expect(converted[1]).toEqual({ role: 'user', content: 'hello' });
-    expect(converted[2].role).toBe('tool');
-    expect(converted[2].tool_call_id).toMatch(/^call_/);
+    expect(converted).toEqual([
+      { role: 'assistant', content: 'plain' },
+      { role: 'user', content: 'hello' },
+    ]);
   });
 
-  it('Anthropic 转换覆盖空 system、空用户消息、连续同角色与孤立 tool', () => {
+  it('Anthropic 转换丢弃孤立 tool 消息', () => {
     const converted = toAnthropicMessages(
       normalizeMessages([
         { role: 'system', content: '' },
@@ -75,13 +76,12 @@ describe('LLM 共享转换边界', () => {
       ]),
     );
     expect(converted.system).toBe('');
-    expect(converted.messages[0].role).toBe('user');
+    expect(converted.messages).toHaveLength(2);
     expect(converted.messages[0].content).toEqual([
       { type: 'text', text: 'one' },
       { type: 'text', text: 'two' },
     ]);
     expect(converted.messages[1]).toMatchObject({ role: 'assistant' });
-    expect(converted.messages[2].content[0]).toMatchObject({ type: 'tool_result' });
   });
 
   it('Anthropic 工具转换过滤非法定义', () => {
@@ -218,5 +218,91 @@ describe('工具调用 ID 配对', () => {
       { type: 'tool_result', tool_use_id: (uses[0] as { id: string }).id, content: 'one' },
       { type: 'tool_result', tool_use_id: (uses[1] as { id: string }).id, content: 'two' },
     ]);
+  });
+});
+
+describe('工具消息配对修复', () => {
+  it('丢弃缺失结果的 tool_call，保留已配对调用', () => {
+    const repaired = repairToolMessagePairs(
+      normalizeMessages([
+        {
+          role: 'assistant',
+          content: '',
+          tool_calls: [
+            { function: { name: 'read_file', arguments: { path: 'a.txt' } } },
+            { function: { name: 'read_file', arguments: { path: 'b.txt' } } },
+          ],
+        },
+        { role: 'tool', content: 'A', tool_name: 'read_file' },
+      ]),
+    );
+
+    expect(repaired).toHaveLength(2);
+    expect(repaired[0].tool_calls).toHaveLength(1);
+    expect(repaired[0].tool_calls?.[0].function.arguments).toEqual({ path: 'a.txt' });
+    expect(repaired[1].tool_call_id).toBe(repaired[0].tool_calls?.[0].id);
+  });
+
+  it('全部缺失结果时移除 tool_calls，保留 assistant 文本', () => {
+    const repaired = repairToolMessagePairs(
+      normalizeMessages([
+        {
+          role: 'assistant',
+          content: '无法执行',
+          tool_calls: [{ function: { name: 'read_file', arguments: { path: 'a.txt' } } }],
+        },
+        { role: 'user', content: '继续' },
+      ]),
+    );
+    expect(repaired).toEqual([
+      { role: 'assistant', content: '无法执行' },
+      { role: 'user', content: '继续' },
+    ]);
+  });
+
+  it('无内容且无结果的 assistant 整条丢弃', () => {
+    const repaired = repairToolMessagePairs(
+      normalizeMessages([
+        {
+          role: 'assistant',
+          content: '',
+          tool_calls: [{ function: { name: 'read_file', arguments: {} } }],
+        },
+        { role: 'user', content: '继续' },
+      ]),
+    );
+    expect(repaired).toEqual([{ role: 'user', content: '继续' }]);
+  });
+
+  it('孤立 tool 消息直接丢弃', () => {
+    const repaired = repairToolMessagePairs(
+      normalizeMessages([
+        { role: 'user', content: 'a' },
+        { role: 'tool', content: 'orphan', tool_name: 'read_file' },
+        { role: 'user', content: 'b' },
+      ]),
+    );
+    expect(repaired.map((message) => message.role)).toEqual(['user', 'user']);
+  });
+
+  it('缺失 tool_call_id 时补齐并配对，多余结果丢弃', () => {
+    const repaired = repairToolMessagePairs(
+      normalizeMessages([
+        {
+          role: 'assistant',
+          content: '',
+          tool_calls: [{ function: { name: 'read_file', arguments: { path: 'a.txt' } } }],
+        },
+        { role: 'tool', content: 'A', tool_name: 'read_file' },
+        { role: 'tool', content: 'extra', tool_name: 'read_file' },
+      ]),
+    );
+    expect(repaired).toHaveLength(2);
+    expect(repaired[0].tool_calls?.[0].id).toMatch(/^call_/);
+    expect(repaired[1]).toMatchObject({
+      role: 'tool',
+      content: 'A',
+      tool_call_id: repaired[0].tool_calls?.[0].id,
+    });
   });
 });

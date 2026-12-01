@@ -51,33 +51,7 @@
 - **更新检查**：启动后异步检查 GitHub Release，只提示，不静默安装。
 
 > [!WARNING]
-> **0.18.0 是破坏性版本**：不读取 v0.17.2 的 `metona.db`，不导入旧 `.metona` 备份，不兼容旧设置键与旧工具名。升级前请自行备份原始数据库与会话；升级后需要重新配置连接。
->
-> **0.18.1** 沿用 0.18.0 的数据库与设置格式，可直接覆盖升级。行为文件改为单文件加载：工作空间 `SOUL.md` 优先，其次是 `AGENTS.md`，都没有时使用内置 `SOUL.md`；旧的 `AGENT.md` 不再读取，请重命名为 `AGENTS.md` 或 `SOUL.md`。
->
-> **0.18.2** 新增 OpenAI / Anthropic 兼容接口与第三方提供商设置，仍沿用 0.18.x 数据库与设置格式，可直接覆盖升级。
->
-> **0.18.3** 修复 OpenCode `MissingSessionID`、放开第三方图片/推理能力、支持上下文长度超过模型标称上限，并新增最大输出 Token 与 Think `max` 档位。
->
-> **0.18.4** 移除模型名硬编码；Think `max` 原样传给 OpenAI 兼容服务；输出 Token 参数在服务端要求时自动从 `max_tokens` 回退到 `max_completion_tokens`。
->
-> **0.18.5** 全量根治 Agent 中止/重试/会话竞态、命令与路径安全边界、SSRF 与归档穿越、第三方结构化输出与流式 usage、备份完整性与未来版本数据库保护、响应式布局与可访问性。无需迁移数据库，可直接覆盖 0.18.4。
->
-> **0.18.6** 完成 0.18.5 遗留 P2：记忆 TTL importance 衰减、图片-only 全局记忆注入、Token 轮次跳过压缩摘要、工具执行 trace 审计、启动 `/models` 请求合并、模型能力探测并发缓存，并移除失效的语义工具过滤层。可直接覆盖 0.18.5。
->
-> **0.18.7** 修复安全传输层未解压 gzip/deflate/br 导致 SearXNG JSON 与网页抓取乱码的问题，并按响应 charset 解码 GBK/Big5 等页面。可直接覆盖 0.18.6。
->
-> **0.18.8** 修复 SearXNG 在 `language=zh-CN` 等窄过滤下返回空结果的问题：默认语言改为自动检测，空结果自动放宽语言/引擎/时间过滤重试一次。可直接覆盖 0.18.7。
->
-> **0.18.9** 按 Harness 概念统一重构 Agent Loop 与内置提示词：新增 Harness 执行协议、运行时状态、统一安全边界，集中压缩/记忆/子代理提示词，空响应只补一次继续提示，并重写 SOUL 行为准则。可直接覆盖 0.18.8。
->
-> **0.18.10** 补齐 Harness 运行时验证闭环：修改/命令执行后没有成功验证时只提醒一次，要求先读文件/diff/测试确认再结束。可直接覆盖 0.18.9。
->
-> **0.18.11** 治理 Harness 上下文预算：工具消息上限、截断阈值与归档/诊断/检查点周期集中到 `harness-budget`，并修复工具消息裁剪后仍沿用旧压力快照的问题。可直接覆盖 0.18.10。
->
-> **0.18.12** 补齐 Harness 失败恢复闭环：相同工具 + 相同参数连续失败 2 次后只提醒一次，要求换参数/换方案或说明阻塞。可直接覆盖 0.18.11。
->
-> **0.18.13** 修复工具缓存一致性：工作区写操作后立即清理 read/list/search/diff 缓存，写后读不再命中旧内容。可直接覆盖 0.18.12。
+> **0.18.14** 修复第三方协议工具消息配对：发送前移除孤立 tool 消息与缺失结果的 tool_calls，避免 OpenAI / Anthropic 返回 400。可直接覆盖 0.18.13。
 
 ## 界面预览
 
@@ -101,11 +75,11 @@
 
 | 平台 | 产物 | 说明 |
 |---|---|---|
-| Windows x64 | `Metona.Ollama.Setup.v0.18.13.exe` | NSIS 安装包；未签名，SmartScreen 可能提示 |
-| Linux x64 | `Metona.Ollama.v0.18.13-x86_64.AppImage` | 免安装，`chmod +x` 后运行 |
-| Linux x64 | `metona-ollama_0.18.13_amd64.deb` | Debian / Ubuntu 安装包 |
-| macOS x64 | `Metona.Ollama.v0.18.13-mac-x64.zip` | 未签名、未公证 |
-| macOS arm64 | `Metona.Ollama.v0.18.13-mac-arm64.zip` | Apple Silicon |
+| Windows x64 | `Metona.Ollama.Setup.v0.18.14.exe` | NSIS 安装包；未签名，SmartScreen 可能提示 |
+| Linux x64 | `Metona.Ollama.v0.18.14-x86_64.AppImage` | 免安装，`chmod +x` 后运行 |
+| Linux x64 | `metona-ollama_0.18.14_amd64.deb` | Debian / Ubuntu 安装包 |
+| macOS x64 | `Metona.Ollama.v0.18.14-mac-x64.zip` | 未签名、未公证 |
+| macOS arm64 | `Metona.Ollama.v0.18.14-mac-arm64.zip` | Apple Silicon |
 
 每个 Release 附带 `SHA256SUMS.txt`。macOS 首次打开如被拦截，可在“系统设置 → 隐私与安全性”中允许，或执行：
 
@@ -282,8 +256,8 @@ npm start
 ## 发布
 
 ```bash
-git tag v0.18.13
-git push origin v0.18.13
+git tag v0.18.14
+git push origin v0.18.14
 ```
 
 GitHub Actions 会构建 Windows / Linux / macOS 产物，生成 `SHA256SUMS.txt` 并创建 Release。发布流程见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#发布)。

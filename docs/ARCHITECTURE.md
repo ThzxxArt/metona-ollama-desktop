@@ -1,4 +1,4 @@
-# 架构说明（0.18.13）
+# 架构说明（0.18.14）
 
 ## 1. 分层
 
@@ -82,6 +82,7 @@ Renderer OllamaAPI
 
 - 渲染层与 Agent Loop 不感知 OpenAI / Anthropic 差异，只消费统一 chunk。
 - 工具调用、工具结果、图片、thinking、usage 在 `src/main/llm/shared.ts` 中转换。
+- 发送前修复工具消息配对：移除孤立 tool 消息与缺失结果的 `tool_calls`，避免 OpenAI / Anthropic 400。
 - 第三方 API Key 只在主进程读取；渲染进程只拿 `hasApiKey`。
 
 流式：

@@ -1,4 +1,4 @@
-# 测试指南（0.18.13）
+# 测试指南（0.18.14）
 
 ## 1. 分层
 
@@ -7,6 +7,7 @@
 | 单元 | URL 归一化、认证头、上下文钳制、卸载策略、备份加解密、18 工具 schema                                                    | `tests/*.test.ts`                                         |
 | 工具 | `browser` 9 action、`file_transfer`、`read_file.paths`、`list_directory.format=tree`、`session.action`、工具总数 === 18 | `tests/tools-consolidated.test.ts`                        |
 | 契约 | zod IPC schema                                                                                                          | `tests/ipc-contract.test.ts`                              |
+| 契约 | 第三方协议工具消息配对修复                                                                                              | `tests/llm-shared.test.ts`                                |
 | 回归 | Plan Mode 完全移除、temperature 不存在                                                                                  | `tests/plan-mode-removed.test.ts`、`check:no-temperature` |
 | 回归 | IPC 发送方校验覆盖全部通道                                                                                              | `tests/ipc-trust.test.ts`                                 |
 | 回归 | SQLite upsert 不级联删除子表                                                                                            | `tests/db-safety.test.ts`                                 |
@@ -37,10 +38,10 @@ xvfb-run -a npm run test:e2e
 
 - 测试文件：92
 - E2E 文件：2（`tests/e2e/app.spec.ts` 与 `tests/e2e/layout.spec.ts`）
-- 通过：2017（2 skipped，均为平台条件跳过）
+- 通过：2022（2 skipped，均为平台条件跳过）
 - 跳过：2
-- 单元覆盖率（全仓 `src/**/*.ts`）：statements 94.32% / branches 85.53% / functions 94.77% / lines 95.54%
-- E2E 合并后覆盖率：statements 97.82% / branches 86.67% / functions 95.43% / lines 98.12%
+- 单元覆盖率（全仓 `src/**/*.ts`）：statements 94.30% / branches 85.48% / functions 94.74% / lines 95.53%
+- E2E 合并后覆盖率：statements 97.79% / branches 86.62% / functions 95.40% / lines 98.10%
 
 ## 4. 覆盖率门槛
 

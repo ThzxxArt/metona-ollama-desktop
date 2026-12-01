@@ -144,15 +144,101 @@ function takePendingTool(
 }
 
 /**
+ * 修复工具消息配对：第三方协议要求 assistant.tool_calls 与后续 tool 结果成对出现。
+ *
+ * - 缺失 tool_call_id 的调用补齐稳定 ID；
+ * - 只保留有对应结果的 tool_calls，缺失结果的调用从 assistant 中移除；
+ * - 没有对应 assistant 调用的孤立 tool 消息直接丢弃；
+ * - 保留真实结果的顺序，不伪造结果。
+ */
+export function repairToolMessagePairs(messages: NormalizedMessage[]): NormalizedMessage[] {
+  const usedIds = new Set<string>();
+  for (const message of messages) {
+    for (const call of message.tool_calls ?? []) {
+      if (call.id) usedIds.add(call.id);
+    }
+  }
+  let autoId = 0;
+  const nextId = (): string => {
+    let id: string;
+    do {
+      autoId += 1;
+      id = `call_${autoId}`;
+    } while (usedIds.has(id));
+    usedIds.add(id);
+    return id;
+  };
+
+  const out: NormalizedMessage[] = [];
+  let i = 0;
+  while (i < messages.length) {
+    const message = messages[i];
+
+    // 孤立 tool 消息：没有紧邻的 assistant.tool_calls 消费它。
+    if (message.role === 'tool') {
+      i += 1;
+      continue;
+    }
+
+    if (message.role !== 'assistant' || !message.tool_calls?.length) {
+      out.push(message);
+      i += 1;
+      continue;
+    }
+
+    let j = i + 1;
+    const toolMessages: NormalizedMessage[] = [];
+    while (j < messages.length && messages[j].role === 'tool') {
+      toolMessages.push(messages[j]);
+      j += 1;
+    }
+
+    const calls = message.tool_calls.map((call) => ({ ...call, id: call.id || nextId() }));
+    const matched = new Set<string>();
+    const keptTools: NormalizedMessage[] = [];
+
+    for (const tool of toolMessages) {
+      let index = -1;
+      if (tool.tool_call_id) {
+        index = calls.findIndex((call) => !matched.has(call.id!) && call.id === tool.tool_call_id);
+      }
+      if (index < 0 && tool.tool_name) {
+        index = calls.findIndex((call) => !matched.has(call.id!) && call.function.name === tool.tool_name);
+      }
+      if (index < 0) index = calls.findIndex((call) => !matched.has(call.id!));
+      if (index < 0) continue;
+
+      const call = calls[index];
+      matched.add(call.id!);
+      keptTools.push({ ...tool, tool_call_id: call.id });
+    }
+
+    const keptCalls = calls.filter((call) => matched.has(call.id!));
+    if (keptCalls.length > 0) {
+      out.push({ ...message, tool_calls: keptCalls });
+    } else if (message.content) {
+      const { tool_calls: _dropped, ...rest } = message;
+      out.push(rest);
+    }
+
+    out.push(...keptTools);
+    i = j;
+  }
+
+  return out;
+}
+
+/**
  * 将 Ollama 风格历史转换为 OpenAI Chat Completions 消息。
  * 服务端返回的真实 tool_call id 优先；缺失时才生成 call_N。
  */
 export function toOpenAIMessages(messages: NormalizedMessage[]): OpenAIMessage[] {
+  const repaired = repairToolMessagePairs(messages);
   const out: OpenAIMessage[] = [];
   const pending: PendingToolId[] = [];
   let counter = 0;
 
-  for (const message of messages) {
+  for (const message of repaired) {
     if (message.role === 'system') {
       out.push({ role: 'system', content: message.content });
       continue;
@@ -237,12 +323,13 @@ function pushAnthropicMessage(
 
 /** 将 Ollama 风格历史转换为 Anthropic Messages 消息与顶层 system */
 export function toAnthropicMessages(messages: NormalizedMessage[]): AnthropicRequestMessages {
+  const repaired = repairToolMessagePairs(messages);
   const systemParts: string[] = [];
   const out: AnthropicMessage[] = [];
   const pending: PendingToolId[] = [];
   let counter = 0;
 
-  for (const message of messages) {
+  for (const message of repaired) {
     if (message.role === 'system') {
       if (message.content) systemParts.push(message.content);
       continue;
