@@ -50,11 +50,11 @@ LLM 摘要成功、内存会话已更新后，若 SQLite 保存失败，原逻�
 
 | 平台 | 文件 | SHA256 |
 |---|---|---|
-| Windows x64 | `Metona.Ollama.Setup.v0.18.37.exe` | `待 Release workflow 生成后回填` |
-| Linux x64 | `Metona.Ollama.v0.18.37-x86_64.AppImage` | `待 Release workflow 生成后回填` |
-| Linux x64 | `metona-ollama_0.18.37_amd64.deb` | `待 Release workflow 生成后回填` |
-| macOS x64 | `Metona.Ollama.v0.18.37-mac-x64.zip` | `待 Release workflow 生成后回填` |
-| macOS arm64 | `Metona.Ollama.v0.18.37-mac-arm64.zip` | `待 Release workflow 生成后回填` |
+| Windows x64 | `Metona.Ollama.Setup.v0.18.37.exe` | `af307259b688702c571558f6f52247ee714f79fdc5d8345336e12b99472fcf3d` |
+| Linux x64 | `Metona.Ollama.v0.18.37-x86_64.AppImage` | `948e7a2ee7619186fe80db7eafea4efc7161bbc5265c0a85c0793698d2a75db7` |
+| Linux x64 | `metona-ollama_0.18.37_amd64.deb` | `eabe74be3d22fb84f93659391f80de81a63441deee7aace0218884d30e01f27c` |
+| macOS x64 | `Metona.Ollama.v0.18.37-mac-x64.zip` | `044c9ed201b5d5ed4b4b26dfd98ff3f8d313732bac6efd54bbec51ae7afa5a9d` |
+| macOS arm64 | `Metona.Ollama.v0.18.37-mac-arm64.zip` | `55605dda69f5bd67d65a275641cd533508e4d287fa1d4994db3e95573e6784f0` |
 
 官方汇总见 Release 附件 `SHA256SUMS.txt`。
 
