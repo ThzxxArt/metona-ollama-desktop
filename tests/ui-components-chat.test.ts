@@ -1368,6 +1368,64 @@ describe('input-area 附件与会话所有权', () => {
     expect(hoisted.saveSession).toHaveBeenCalledWith(expect.objectContaining({ id: 'old-session' }));
     expect(state.get(KEYS.CURRENT_SESSION)).toBe(newSession);
   });
+
+  it('运行中切换会话：旧 run 不向新会话 DOM 追加 placeholder 或流式内容', async () => {
+    const oldSession = makeSession([], { id: 'old-dom-session' });
+    state.set(KEYS.CURRENT_SESSION, oldSession);
+    let releaseRun: (() => void) | null = null;
+    hoisted.runAgentLoop.mockImplementation(
+      async (_c: string, _i: string[], _h: unknown, cb: Record<string, (...args: never[]) => unknown>) => {
+        hoisted.lastCallbacks = cb;
+        await new Promise<void>((resolve) => {
+          releaseRun = resolve;
+        });
+      },
+    );
+
+    el<HTMLTextAreaElement>('#chatInput').value = 'long task';
+    const pending = sendMessage();
+    await new Promise((r) => setTimeout(r, 20));
+
+    const newSession = makeSession([msg('assistant', 'new answer')], { id: 'new-dom-session' });
+    state.set(KEYS.CURRENT_SESSION, newSession);
+    clearMessages();
+    renderMessages();
+
+    const callbacks = hoisted.lastCallbacks as {
+      onNewIteration: (calls: never[], stats: unknown) => void;
+      onThinkingStart: () => void;
+      onThinking: (text: string) => void;
+      onContent: (text: string) => void;
+      onToolCallPrepare: (call: unknown) => void;
+      onToolCallStart: (call: unknown) => void;
+      onToolCallResult: (name: string, result: unknown, call: unknown) => void;
+      onToolCallError: (name: string, error: string, call: unknown) => void;
+      onDone: (text: string, calls: never[], stats: unknown) => Promise<void>;
+    };
+    const call = { function: { name: 'read_file', arguments: { path: 'x' } } };
+    callbacks.onNewIteration([], { eval_count: 1 });
+    callbacks.onThinkingStart();
+    callbacks.onThinking('leaked-think');
+    callbacks.onContent('leaked');
+    callbacks.onToolCallPrepare(call);
+    callbacks.onToolCallStart(call);
+    callbacks.onToolCallResult('read_file', { success: true }, call);
+    callbacks.onToolCallError('read_file', 'boom', call);
+    expect(el('#messagesContainer').textContent).toContain('new answer');
+    expect(el('#messagesContainer').textContent).not.toContain('leaked');
+    expect(el('#messagesContainer .message.assistant.loading')).toBeNull();
+    expect(hoisted.addToolCard).not.toHaveBeenCalled();
+    expect(hoisted.startToolCard).not.toHaveBeenCalled();
+    expect(hoisted.updateToolCard).not.toHaveBeenCalled();
+
+    await callbacks.onDone('finished', [], {});
+    releaseRun?.();
+    await pending;
+    expect(oldSession.messages.some((m) => m.content === 'finished')).toBe(true);
+    expect(el('#messagesContainer').textContent).toContain('new answer');
+    expect(el('#messagesContainer').textContent).not.toContain('finished');
+  });
+
   it('文件类型图标与文本扩展名判定覆盖', async () => {
     // 清理前序用例可能遗留的附件
     for (let i = 0; i < 30; i++) {
@@ -1803,6 +1861,63 @@ describe('input-area 命令', () => {
     expect(newSession.messages).toHaveLength(0);
     expect(state.get(KEYS.CURRENT_SESSION)).toBe(newSession);
     expect(hoisted.saveSession).toHaveBeenCalledWith(expect.objectContaining({ id: 'retry-old' }));
+  });
+
+  it('/retry 运行中切换会话：不向新会话 DOM 写入流式内容', async () => {
+    const oldSession = makeSession([msg('user', 'q'), msg('assistant', 'a')], { id: 'retry-dom-old' });
+    state.set(KEYS.CURRENT_SESSION, oldSession);
+    let releaseRun: (() => void) | null = null;
+    hoisted.runAgentLoop.mockImplementation(
+      async (_c: string, _i: string[], _h: unknown, cb: Record<string, (...args: never[]) => unknown>) => {
+        hoisted.lastCallbacks = cb;
+        await new Promise<void>((resolve) => {
+          releaseRun = resolve;
+        });
+      },
+    );
+
+    el<HTMLTextAreaElement>('#chatInput').value = '/retry';
+    const pending = sendMessage();
+    await new Promise((r) => setTimeout(r, 20));
+
+    const newSession = makeSession([msg('assistant', 'new retry answer')], { id: 'retry-dom-new' });
+    state.set(KEYS.CURRENT_SESSION, newSession);
+    clearMessages();
+    renderMessages();
+
+    const callbacks = hoisted.lastCallbacks as {
+      onNewIteration: (calls: never[], stats: unknown) => void;
+      onThinkingStart: () => void;
+      onThinking: (text: string) => void;
+      onContent: (text: string) => void;
+      onToolCallPrepare: (call: unknown) => void;
+      onToolCallStart: (call: unknown) => void;
+      onToolCallResult: (name: string, result: unknown, call: unknown) => void;
+      onToolCallError: (name: string, error: string, call: unknown) => void;
+      onDone: (text: string, calls: never[], stats: unknown) => Promise<void>;
+    };
+    const call = { function: { name: 'read_file', arguments: { path: 'x' } } };
+    callbacks.onNewIteration([], { eval_count: 1 });
+    callbacks.onThinkingStart();
+    callbacks.onThinking('retry leaked think');
+    callbacks.onContent('retry leaked');
+    callbacks.onToolCallPrepare(call);
+    callbacks.onToolCallStart(call);
+    callbacks.onToolCallResult('read_file', { success: true }, call);
+    callbacks.onToolCallError('read_file', 'boom', call);
+    expect(el('#messagesContainer').textContent).toContain('new retry answer');
+    expect(el('#messagesContainer').textContent).not.toContain('retry leaked');
+    expect(el('#messagesContainer .message.assistant.loading')).toBeNull();
+    expect(hoisted.addToolCard).not.toHaveBeenCalled();
+    expect(hoisted.startToolCard).not.toHaveBeenCalled();
+    expect(hoisted.updateToolCard).not.toHaveBeenCalled();
+
+    await callbacks.onDone('retry final', [], {});
+    releaseRun?.();
+    await pending;
+    expect(oldSession.messages.at(-1)?.content).toBe('retry final');
+    expect(el('#messagesContainer').textContent).toContain('new retry answer');
+    expect(el('#messagesContainer').textContent).not.toContain('retry final');
   });
 
   it('/retry 中止保存 partial 并显示已停止', async () => {

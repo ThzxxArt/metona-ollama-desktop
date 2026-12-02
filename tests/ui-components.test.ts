@@ -493,6 +493,41 @@ describe('model-bar', () => {
     expect(getEffectiveNumCtx()).toBe(1024);
   });
 
+  it('快速切换模型时旧能力响应不覆盖新选择', async () => {
+    const select = el<HTMLSelectElement>('#modelSelect');
+    select.innerHTML = '<option value="race-a">race-a</option><option value="race-b">race-b</option>';
+    select.value = 'race-a';
+
+    const pending = new Map<string, (value: unknown) => void>();
+    const showModel = vi.fn(
+      (name: string) =>
+        new Promise((resolve) => {
+          pending.set(name, resolve);
+        }),
+    );
+    state.set(KEYS.API, makeApi({ showModel }) as never);
+
+    select.dispatchEvent(new Event('change'));
+    await new Promise((r) => setTimeout(r, 10));
+    select.value = 'race-b';
+    select.dispatchEvent(new Event('change'));
+    await new Promise((r) => setTimeout(r, 10));
+
+    pending.get('race-b')!({ capabilities: ['completion', 'tools'], model_info: {} });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(el('#badgeTools').style.display).toBe('');
+    expect(el('#badgeThink').style.display).toBe('none');
+
+    pending.get('race-a')!({
+      capabilities: ['completion', 'thinking', 'vision'],
+      model_info: {},
+    });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(el('#badgeTools').style.display).toBe('');
+    expect(el('#badgeThink').style.display).toBe('none');
+    expect(el('#badgeVision').style.display).toBe('none');
+  });
+
   it('能力探测并发上限 4 且缓存命中', async () => {
     let inFlight = 0;
     let maxInFlight = 0;

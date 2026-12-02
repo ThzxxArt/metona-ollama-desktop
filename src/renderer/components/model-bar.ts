@@ -215,6 +215,9 @@ async function filterEmbedModels(models: Array<{ name: string }>): Promise<void>
 }
 
 async function checkModelCapability(modelName: string): Promise<void> {
+  // 用户可能已快速切到另一个模型；旧请求返回后不得覆盖当前选择的能力状态。
+  if (modelSelectEl.value !== modelName) return;
+
   if (modelCapabilityCache.has(modelName)) {
     const cached = modelCapabilityCache.get(modelName)!;
     applyCapability(modelName, cached);
@@ -248,11 +251,13 @@ async function checkModelCapability(modelName: string): Promise<void> {
     modelCapabilityCache.set(modelName, caps);
     logDebug(`能力检测: ${modelName}`, `ctx: ${contextLength}, ` + capabilities.join(', '));
 
+    if (modelSelectEl.value !== modelName) return;
     applyCapability(modelName, caps);
   } catch (err) {
     logWarn(`能力检测失败: ${modelName}`, (err as Error).message);
     const fallback: ModelCaps = { think: false, vision: false, tools: false, completion: true, contextLength: 2048 };
     modelCapabilityCache.set(modelName, fallback);
+    if (modelSelectEl.value !== modelName) return;
     applyCapability(modelName, fallback);
   }
 }

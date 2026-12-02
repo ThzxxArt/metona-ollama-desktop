@@ -1,4 +1,4 @@
-# 测试指南（0.18.38）
+# 测试指南（0.18.39）
 
 ## 1. 分层
 
@@ -37,6 +37,7 @@
 | 回归 | `/retry` 跨会话归属、中止与空文本入库                                                                                     | `tests/ui-components-chat.test.ts`                        |
 | 回归 | 手动压缩并发保护、跨会话 DOM 与保存失败                                                                                   | `tests/ui-components-chat.test.ts`                        |
 | 回归 | 历史面板异步竞态、加载失败与撤销 DOM 归属                                                                                 | `tests/ui-components-chat.test.ts`                        |
+| 回归 | Agent/重试 DOM 归属与模型能力检测竞态                                                                                     | `tests/ui-components-chat.test.ts`、`tests/ui-components.test.ts` |
 | E2E  | Playwright Electron：设置、连接、工具面板                                                                               | `tests/e2e/*.spec.ts`                                     |
 
 ## 2. 常用命令
@@ -62,10 +63,10 @@ xvfb-run -a npm run test:e2e
 
 - 测试文件：94
 - E2E 文件：2（`tests/e2e/app.spec.ts` 与 `tests/e2e/layout.spec.ts`）
-- 通过：2082（2 skipped，均为平台条件跳过）
+- 通过：2085（2 skipped，均为平台条件跳过）
 - 跳过：2
-- 单元覆盖率（全仓 `src/**/*.ts`）：statements 94.26% / branches 85.44% / functions 94.76% / lines 95.51%
-- E2E 合并后覆盖率：statements 97.82% / branches 86.57% / functions 95.41% / lines 98.13%
+- 单元覆盖率（全仓 `src/**/*.ts`）：statements 94.26% / branches 85.41% / functions 95.00% / lines 95.53%
+- E2E 合并后覆盖率：statements 97.82% / branches 86.54% / functions 95.64% / lines 98.13%
 
 ## 4. 覆盖率门槛
 

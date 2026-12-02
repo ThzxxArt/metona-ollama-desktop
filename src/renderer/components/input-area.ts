@@ -499,6 +499,8 @@ async function handleRetry(): Promise<void> {
 
   const db = state.get<ChatDB | null>(KEYS.DB);
   const sessionId = currentSession.id;
+  const isRetrySessionActive = (): boolean =>
+    state.get<ChatSession | null>(KEYS.CURRENT_SESSION)?.id === sessionId;
   if (db) await db.saveSession(currentSession);
 
   /**
@@ -570,12 +572,14 @@ async function handleRetry(): Promise<void> {
 
       // ── 监控定时器 ──
       retryMonitor = setInterval(() => {
+        if (!isRetrySessionActive()) return;
         if (!hasActiveCards()) {
           showWorkingHint('⏳ AI 正在处理中...');
         }
       }, 2000);
       await runAgentLoop(retryUserContent, retryImages, historyMessages, {
         onToolCallPrepare: (call) => {
+          if (!isRetrySessionActive()) return;
           addToolCard({
             name: call.function.name, arguments: call.function.arguments,
             result: null, status: 'pending', timestamp: Date.now()
@@ -603,41 +607,58 @@ async function handleRetry(): Promise<void> {
             applyRetrySessionUpdate((s: ChatSession) => ({
               ...s, messages: [...s.messages, prevMsg], updatedAt: Date.now()
             }));
-            renderMessages();
+            if (isRetrySessionActive()) renderMessages();
           }
           retryIterationToolRecords = [];
-          removeCurrentPlaceholder();
-          appendAssistantPlaceholder();
+          if (isRetrySessionActive()) {
+            removeCurrentPlaceholder();
+            appendAssistantPlaceholder();
+          }
           retryContent = '';
           retryThinkContent = '';
           retryIterations++;
         },
         onThinkingStart: () => {
-          ensureLoadingPlaceholder();
+          if (isRetrySessionActive()) ensureLoadingPlaceholder();
         },
-        onThinking: (thinking) => { retryThinkContent = thinking; updateLastAssistantMessage(retryContent, thinking, null, getSelectedModel()); },
-        onContent: (content) => { retryContent = content; updateLastAssistantMessage(content, retryThinkContent || null, null, getSelectedModel()); },
+        onThinking: (thinking) => {
+          retryThinkContent = thinking;
+          if (isRetrySessionActive()) {
+            updateLastAssistantMessage(retryContent, thinking, null, getSelectedModel());
+          }
+        },
+        onContent: (content) => {
+          retryContent = content;
+          if (isRetrySessionActive()) {
+            updateLastAssistantMessage(content, retryThinkContent || null, null, getSelectedModel());
+          }
+        },
         onToolCallStart: (call) => {
+          if (!isRetrySessionActive()) return;
           startToolCard({
             name: call.function.name, arguments: call.function.arguments,
             result: null, status: 'running', timestamp: Date.now()
           });
         },
         onToolCallResult: (name, result, call) => {
-          updateToolCard({
-            name, arguments: call.function.arguments,
-            result, status: result.success ? 'success' : 'error', timestamp: Date.now()
-          });
+          if (isRetrySessionActive()) {
+            updateToolCard({
+              name, arguments: call.function.arguments,
+              result, status: result.success ? 'success' : 'error', timestamp: Date.now()
+            });
+          }
           retryIterationToolRecords.push({
             name, arguments: call.function.arguments,
             result, status: result.success ? 'success' : 'error', timestamp: Date.now()
           });
         },
         onToolCallError: (name, error, call) => {
-          updateToolCard({
-            name, arguments: call.function.arguments,
-            result: { success: false, error }, status: 'error', timestamp: Date.now()
-          });
+          if (isRetrySessionActive()) {
+            updateToolCard({
+              name, arguments: call.function.arguments,
+              result: { success: false, error }, status: 'error', timestamp: Date.now()
+            });
+          }
           retryIterationToolRecords.push({
             name, arguments: call.function.arguments,
             result: { success: false, error }, status: 'error', timestamp: Date.now()
@@ -696,25 +717,30 @@ async function handleRetry(): Promise<void> {
             }
           }
           // renderMessages 统一渲染 session 数据，先清掉流式 placeholder 避免 DOM 重复
-          clearMessagesDOM();
-          renderMessages();
+          if (isRetrySessionActive()) {
+            clearMessagesDOM();
+            renderMessages();
+          }
         await persistRetrySession();
       }
     });
   } catch (err) {
+    const active = isRetrySessionActive();
     if ((err as Error).name === 'AbortError') {
-      const placeholder = document.querySelector('#messagesContainer .message.assistant.loading') as HTMLElement | null;
-      if (placeholder) {
-        placeholder.classList.remove('loading');
-        placeholder.querySelector('.loading-dots')?.remove();
-        placeholder.querySelector('.loading-text')?.remove();
-        if (!retryContent) {
-          placeholder.remove();
-          resetCurrentPlaceholder();
-        } else {
-          const contentDiv = placeholder.querySelector('.msg-content');
-          if (contentDiv) {
-            contentDiv.innerHTML = safeMarkdown(retryContent) + '<p><code>[已停止]</code></p>';
+      if (active) {
+        const placeholder = document.querySelector('#messagesContainer .message.assistant.loading') as HTMLElement | null;
+        if (placeholder) {
+          placeholder.classList.remove('loading');
+          placeholder.querySelector('.loading-dots')?.remove();
+          placeholder.querySelector('.loading-text')?.remove();
+          if (!retryContent) {
+            placeholder.remove();
+            resetCurrentPlaceholder();
+          } else {
+            const contentDiv = placeholder.querySelector('.msg-content');
+            if (contentDiv) {
+              contentDiv.innerHTML = safeMarkdown(retryContent) + '<p><code>[已停止]</code></p>';
+            }
           }
         }
       }
@@ -738,11 +764,11 @@ async function handleRetry(): Promise<void> {
           updatedAt: Date.now()
         }));
       }
-      appendSystemMessage('⏹ 已停止生成');
+      if (active) appendSystemMessage('⏹ 已停止生成');
       await persistRetrySession();
     } else {
       logError('重试失败', (err as Error).message);
-      appendSystemMessage(`❌ 重试失败: ${(err as Error).message}`);
+      if (active) appendSystemMessage(`❌ 重试失败: ${(err as Error).message}`);
     }
   } finally {
     if (retryMonitor) clearInterval(retryMonitor as unknown as number);
@@ -1046,6 +1072,9 @@ async function sendMessageWithAgentLoop(text: string, currentSession: ChatSessio
   const now = Date.now();
   const sessionId = currentSession.id;
   const db = state.get<ChatDB | null>(KEYS.DB);
+  /** UI 所有权：只有当前仍显示本会话时才允许改 DOM/工具卡片。 */
+  const isRunSessionActive = (): boolean =>
+    state.get<ChatSession | null>(KEYS.CURRENT_SESSION)?.id === sessionId;
 
   /**
    * 会话所有权守卫：Agent Loop 期间用户可能新建/切换会话。
@@ -1232,6 +1261,7 @@ async function sendMessageWithAgentLoop(text: string, currentSession: ChatSessio
   // ── 监控定时器：流式输出期间持续显示工作提示 ──
   // 模型生成大参数 tool_call 可能需要几分钟，期间工作空间显示提示
   const monitorInterval = setInterval(() => {
+    if (!isRunSessionActive()) return;
     if (!hasActiveCards()) {
       showWorkingHint('⏳ AI 正在处理中...');
     }
@@ -1241,6 +1271,7 @@ async function sendMessageWithAgentLoop(text: string, currentSession: ChatSessio
     await runAgentLoop(apiContentForModel || (pendingFiles.length > 0 ? `请分析 ${pendingFiles.map(f => f.name).join(', ')}` : ''), images, historyMessages, {
       /** 模型正在生成 tool_call 参数中 — 提前在工作空间显示"准备中"卡片 */
       onToolCallPrepare: (call) => {
+        if (!isRunSessionActive()) return;
         addToolCard({
           name: call.function.name, arguments: call.function.arguments,
           result: null, status: 'pending', timestamp: Date.now()
@@ -1275,45 +1306,56 @@ async function sendMessageWithAgentLoop(text: string, currentSession: ChatSessio
           persistRunSession().catch(e => logError('onNewIteration 保存失败', String(e)));
         }
         currentIterationToolRecords = [];
-        // P1-R3 修复：先移除旧 placeholder → 渲染历史 → 创建新 placeholder，避免渲染空隙
-        removeCurrentPlaceholder();
-        renderMessages();
-        appendAssistantPlaceholder();
+        if (isRunSessionActive()) {
+          // P1-R3 修复：先移除旧 placeholder → 渲染历史 → 创建新 placeholder，避免渲染空隙
+          removeCurrentPlaceholder();
+          renderMessages();
+          appendAssistantPlaceholder();
+        }
         assistantContent = '';
         thinkContent = '';
       },
       onThinkingStart: () => {
-        ensureLoadingPlaceholder();
+        if (isRunSessionActive()) ensureLoadingPlaceholder();
       },
       onThinking: (thinking) => {
         thinkContent = thinking;
-        updateLastAssistantMessage(assistantContent, thinkContent || null, null, getSelectedModel());
+        if (isRunSessionActive()) {
+          updateLastAssistantMessage(assistantContent, thinkContent || null, null, getSelectedModel());
+        }
       },
       onContent: (content) => {
         assistantContent = content;
-        updateLastAssistantMessage(assistantContent, thinkContent || null, null, getSelectedModel());
+        if (isRunSessionActive()) {
+          updateLastAssistantMessage(assistantContent, thinkContent || null, null, getSelectedModel());
+        }
       },
       onToolCallStart: (call) => {
+        if (!isRunSessionActive()) return;
         startToolCard({
           name: call.function.name, arguments: call.function.arguments,
           result: null, status: 'running', timestamp: Date.now()
         });
       },
       onToolCallResult: (name, result, call) => {
-        updateToolCard({
-          name, arguments: call.function.arguments,
-          result, status: result.success ? 'success' : 'error', timestamp: Date.now()
-        });
+        if (isRunSessionActive()) {
+          updateToolCard({
+            name, arguments: call.function.arguments,
+            result, status: result.success ? 'success' : 'error', timestamp: Date.now()
+          });
+        }
         currentIterationToolRecords.push({
           name, arguments: call.function.arguments,
           result, status: result.success ? 'success' : 'error', timestamp: Date.now()
         });
       },
       onToolCallError: (name, error, call) => {
-        updateToolCard({
-          name, arguments: call.function.arguments,
-          result: { success: false, error }, status: 'error', timestamp: Date.now()
-        });
+        if (isRunSessionActive()) {
+          updateToolCard({
+            name, arguments: call.function.arguments,
+            result: { success: false, error }, status: 'error', timestamp: Date.now()
+          });
+        }
         currentIterationToolRecords.push({
           name, arguments: call.function.arguments,
           result: { success: false, error }, status: 'error', timestamp: Date.now()
@@ -1344,28 +1386,33 @@ async function sendMessageWithAgentLoop(text: string, currentSession: ChatSessio
         }));
 
         // 先移除流式 placeholder 再 renderMessages，避免未渲染(纯文本)和已渲染(markdown)两个卡片同时存在
-        removeCurrentPlaceholder();
-        renderMessages();
-        if (loopStats?.done_reason === 'length') {
-          showToast('输出达到模型上限，可发送“继续”让模型接着生成', 'warning', 5000);
+        if (isRunSessionActive()) {
+          removeCurrentPlaceholder();
+          renderMessages();
+          if (loopStats?.done_reason === 'length') {
+            showToast('输出达到模型上限，可发送“继续”让模型接着生成', 'warning', 5000);
+          }
         }
         await persistRunSession();
       }
     });
   } catch (err) {
     logError('Agent Loop 错误', (err as Error).message);
+    const active = isRunSessionActive();
 
     if ((err as Error).name === 'AbortError') {
-      const placeholder = document.querySelector('#messagesContainer .message.assistant.loading') as HTMLElement;
-      if (placeholder) {
-        placeholder.classList.remove('loading');
-        placeholder.querySelector('.loading-dots')?.remove();
-        placeholder.querySelector('.loading-text')?.remove();
-        const contentDiv = placeholder.querySelector('.msg-content');
-        if (contentDiv) {
-          let html = assistantContent ? safeMarkdown(assistantContent) : '';
-          html += '<p><code>[已停止]</code></p>';
-          contentDiv.innerHTML = html;
+      if (active) {
+        const placeholder = document.querySelector('#messagesContainer .message.assistant.loading') as HTMLElement;
+        if (placeholder) {
+          placeholder.classList.remove('loading');
+          placeholder.querySelector('.loading-dots')?.remove();
+          placeholder.querySelector('.loading-text')?.remove();
+          const contentDiv = placeholder.querySelector('.msg-content');
+          if (contentDiv) {
+            let html = assistantContent ? safeMarkdown(assistantContent) : '';
+            html += '<p><code>[已停止]</code></p>';
+            contentDiv.innerHTML = html;
+          }
         }
       }
       // 获取中止时已执行的工具记录
@@ -1391,24 +1438,26 @@ async function sendMessageWithAgentLoop(text: string, currentSession: ChatSessio
           updatedAt: Date.now()
         }));
       }
-      appendSystemMessage('⏹ 已停止生成');
+      if (active) appendSystemMessage('⏹ 已停止生成');
       await persistRunSession();
     } else {
       // onContent 已经移除 .loading class，不能只查 .loading，否则 partial 内容
       // 永远不会显示 [已中断] 标记。
-      const placeholder = document.querySelector(
-        '#messagesContainer .message.assistant:last-child',
-      ) as HTMLElement | null;
-      if (placeholder) {
-        placeholder.classList.remove('loading');
-        placeholder.querySelector('.loading-dots')?.remove();
-        placeholder.querySelector('.loading-text')?.remove();
-        if (!assistantContent) {
-          placeholder.remove();
-          resetCurrentPlaceholder();
-        } else {
-          const contentDiv = placeholder.querySelector('.msg-content');
-          if (contentDiv) contentDiv.innerHTML = safeMarkdown(assistantContent) + '<p><code>[已中断]</code></p>';
+      if (active) {
+        const placeholder = document.querySelector(
+          '#messagesContainer .message.assistant:last-child',
+        ) as HTMLElement | null;
+        if (placeholder) {
+          placeholder.classList.remove('loading');
+          placeholder.querySelector('.loading-dots')?.remove();
+          placeholder.querySelector('.loading-text')?.remove();
+          if (!assistantContent) {
+            placeholder.remove();
+            resetCurrentPlaceholder();
+          } else {
+            const contentDiv = placeholder.querySelector('.msg-content');
+            if (contentDiv) contentDiv.innerHTML = safeMarkdown(assistantContent) + '<p><code>[已中断]</code></p>';
+          }
         }
       }
 
@@ -1435,7 +1484,7 @@ async function sendMessageWithAgentLoop(text: string, currentSession: ChatSessio
         }));
         await persistRunSession();
       }
-      appendSystemMessage(errMsg);
+      if (active) appendSystemMessage(errMsg);
     }
   } finally {
     clearInterval(monitorInterval);
