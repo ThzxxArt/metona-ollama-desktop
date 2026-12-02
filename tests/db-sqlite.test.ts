@@ -152,6 +152,25 @@ describe('SQLite messages', () => {
     expect(getMessageIds('s10')).toEqual([]);
   });
 
+  it('同一时间戳消息按插入顺序返回', () => {
+    saveSession(session('s-order'));
+    const createdAt = 1_700_000_000_000;
+    const ids = ['m2', 'm3', 'm1'];
+    saveMessagesBatch(
+      ids.map((id) => ({
+        ...message(id, 's-order'),
+        created_at: createdAt,
+      })),
+    );
+
+    expect(getMessagesBySession('s-order').map((row) => row.id)).toEqual(ids);
+    expect(
+      getAllSessionsData()
+        .messages.filter((row) => row.session_id === 's-order')
+        .map((row) => row.id),
+    ).toEqual(ids);
+  });
+
   it('同一消息 ID 重复写入时更新内容与 Token 统计', () => {
     saveSession(session('s15'));
     saveMessagesBatch([message('m15', 's15', 'original')]);

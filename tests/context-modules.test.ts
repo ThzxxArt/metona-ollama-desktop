@@ -295,6 +295,43 @@ describe('会话摘要与检查点', () => {
     expect(summary.summary).toBe('first');
   });
 
+  it('损坏/非数组/旧字段缺失的会话摘要安全读取', () => {
+    const key = 'metona_session_summaries';
+    localStorage.setItem(key, '{}');
+    expect(loadSessionSummaries()).toEqual([]);
+
+    localStorage.setItem(
+      key,
+      JSON.stringify([
+        null,
+        { id: 'bad' },
+        { id: 'old', goal: 'g', summary: 's' },
+        { id: 'ok', goal: 'g', summary: 's', toolsUsed: ['read_file', 1], keyFindings: ['k'], tokenUsage: 3 },
+      ]),
+    );
+    const loaded = loadSessionSummaries();
+    expect(loaded.map((s) => s.id)).toEqual(['old', 'ok']);
+    expect(loaded[0].toolsUsed).toEqual([]);
+    expect(loaded[0].keyFindings).toEqual([]);
+    expect(loaded[0].tokenUsage).toBe(0);
+    expect(loaded[1].toolsUsed).toEqual(['read_file']);
+  });
+
+  it('会话摘要读取限制 10 条', () => {
+    const key = 'metona_session_summaries';
+    const summaries = Array.from({ length: 12 }, (_, i) => ({
+      id: `s${i}`,
+      goal: 'g',
+      summary: 's',
+      createdAt: i,
+      toolsUsed: [],
+      keyFindings: [],
+      tokenUsage: i,
+    }));
+    localStorage.setItem(key, JSON.stringify(summaries));
+    expect(loadSessionSummaries()).toHaveLength(10);
+  });
+
   it('创建检查点并限制数量', () => {
     for (let i = 0; i < 7; i++) createCheckpoint(i, 'THINKING', [msg('user', 'x')], 0, 'goal');
     expect(() => clearCheckpoints()).not.toThrow();

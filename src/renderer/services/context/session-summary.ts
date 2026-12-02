@@ -30,11 +30,33 @@ export function saveSessionSummary(summary: SessionSummary): void {
   }
 }
 
+function isSessionSummary(value: unknown): value is SessionSummary {
+  if (!value || typeof value !== 'object') return false;
+  const record = value as Partial<SessionSummary>;
+  return typeof record.id === 'string' && typeof record.goal === 'string' && typeof record.summary === 'string';
+}
+
 export function loadSessionSummaries(): SessionSummary[] {
   try {
     const raw = localStorage.getItem(SESSION_SUMMARY_KEY);
     if (!raw) return [];
-    return JSON.parse(raw) as SessionSummary[];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+
+    return parsed
+      .filter(isSessionSummary)
+      .slice(0, MAX_SESSION_SUMMARIES)
+      .map((summary) => ({
+        ...summary,
+        createdAt: typeof summary.createdAt === 'number' ? summary.createdAt : 0,
+        toolsUsed: Array.isArray(summary.toolsUsed)
+          ? summary.toolsUsed.filter((tool): tool is string => typeof tool === 'string')
+          : [],
+        keyFindings: Array.isArray(summary.keyFindings)
+          ? summary.keyFindings.filter((item): item is string => typeof item === 'string')
+          : [],
+        tokenUsage: typeof summary.tokenUsage === 'number' ? summary.tokenUsage : 0,
+      }));
   } catch {
     return [];
   }

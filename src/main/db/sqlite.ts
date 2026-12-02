@@ -342,7 +342,7 @@ export function getSession(id: string): SessionRow | null {
 }
 
 export function getAllSessions(): SessionRow[] {
-  return queryAll(getDb(), 'SELECT * FROM sessions ORDER BY updated_at DESC') as unknown as SessionRow[];
+  return queryAll(getDb(), 'SELECT * FROM sessions ORDER BY updated_at DESC, rowid DESC') as unknown as SessionRow[];
 }
 
 export function getSessionSummaries(): SessionSummaryRow[] {
@@ -378,8 +378,8 @@ export function searchSessions(query: string, limit = 200): SessionSummaryRow[] 
 export function getAllSessionsData(): { sessions: SessionRow[]; messages: MessageRow[] } {
   const d = getDb();
   return {
-    sessions: queryAll(d, 'SELECT * FROM sessions ORDER BY updated_at ASC') as unknown as SessionRow[],
-    messages: queryAll(d, 'SELECT * FROM messages ORDER BY created_at ASC') as unknown as MessageRow[],
+    sessions: queryAll(d, 'SELECT * FROM sessions ORDER BY updated_at ASC, rowid ASC') as unknown as SessionRow[],
+    messages: queryAll(d, 'SELECT * FROM messages ORDER BY created_at ASC, rowid ASC') as unknown as MessageRow[],
   };
 }
 
@@ -444,7 +444,7 @@ export function saveMessagesBatch(msgs: MessageRow[]): number {
 }
 
 export function getMessagesBySession(sessionId: string): MessageRow[] {
-  return queryAll(getDb(), 'SELECT * FROM messages WHERE session_id = ? ORDER BY created_at ASC', [
+  return queryAll(getDb(), 'SELECT * FROM messages WHERE session_id = ? ORDER BY created_at ASC, rowid ASC', [
     sessionId,
   ]) as unknown as MessageRow[];
 }
@@ -641,8 +641,8 @@ const SENSITIVE_SETTING_KEYS = new Set(['searxng_auth_key']);
 
 export function exportAllSessions(): ExportData {
   const d = getDb();
-  const sessions = queryAll(d, 'SELECT * FROM sessions') as unknown as SessionRow[];
-  const messages = queryAll(d, 'SELECT * FROM messages') as unknown as MessageRow[];
+  const sessions = queryAll(d, 'SELECT * FROM sessions ORDER BY updated_at ASC, rowid ASC') as unknown as SessionRow[];
+  const messages = queryAll(d, 'SELECT * FROM messages ORDER BY created_at ASC, rowid ASC') as unknown as MessageRow[];
   const settingsRows = queryAll(d, 'SELECT * FROM settings') as unknown as SettingRow[];
   const settings = settingsRows
     .filter((r) => !SENSITIVE_SETTING_KEYS.has(r.key))
@@ -721,7 +721,7 @@ export function saveToolAudit(audit: Omit<ToolAuditRow, 'id'> & { id?: string })
 }
 
 export function getToolAuditsBySession(sessionId: string): ToolAuditRow[] {
-  return queryAll(getDb(), 'SELECT * FROM tool_audit WHERE session_id = ? ORDER BY created_at ASC', [
+  return queryAll(getDb(), 'SELECT * FROM tool_audit WHERE session_id = ? ORDER BY created_at ASC, rowid ASC', [
     sessionId,
   ]) as unknown as ToolAuditRow[];
 }
