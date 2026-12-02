@@ -40,11 +40,11 @@ Header 的连接状态、服务版本、运行模型列表都由异步请求填�
 
 | 平台 | 文件 | SHA256 |
 |---|---|---|
-| Windows x64 | `Metona.Ollama.Setup.v0.18.41.exe` | `待 Release workflow 生成后回填` |
-| Linux x64 | `Metona.Ollama.v0.18.41-x86_64.AppImage` | `待 Release workflow 生成后回填` |
-| Linux x64 | `metona-ollama_0.18.41_amd64.deb` | `待 Release workflow 生成后回填` |
-| macOS x64 | `Metona.Ollama.v0.18.41-mac-x64.zip` | `待 Release workflow 生成后回填` |
-| macOS arm64 | `Metona.Ollama.v0.18.41-mac-arm64.zip` | `待 Release workflow 生成后回填` |
+| Windows x64 | `Metona.Ollama.Setup.v0.18.41.exe` | `b9676d1166c2b8babd4bdcb02100f176dec773c3cb86e7fd72647d13289059f8` |
+| Linux x64 | `Metona.Ollama.v0.18.41-x86_64.AppImage` | `9b3b2b8a62ccefa0f0c34afd3a3423b5f74bea667462cd7763f8616e55d07966` |
+| Linux x64 | `metona-ollama_0.18.41_amd64.deb` | `0bd3973a69d8a7085e3d1ab47101055dc90346caf72ac664ba1c4d0f9527eda9` |
+| macOS x64 | `Metona.Ollama.v0.18.41-mac-x64.zip` | `45cafbaddf947d5809f558b6f2a735e3bfba79b246cb68944fa71e3f1e75c9b9` |
+| macOS arm64 | `Metona.Ollama.v0.18.41-mac-arm64.zip` | `78f7c9c5385cf0b05f9c032f17e7a7cbebd278525af6b8f369b7258b58118509` |
 
 官方汇总见 Release 附件 `SHA256SUMS.txt`。
 
