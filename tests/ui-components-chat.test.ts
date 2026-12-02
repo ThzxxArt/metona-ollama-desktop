@@ -277,6 +277,7 @@ beforeEach(() => {
 
   state.set(KEYS.CURRENT_SESSION, makeSession());
   state.set(KEYS.IS_STREAMING, false);
+  state.set('_compressingSessionId', null);
   state.set(KEYS.IS_HISTORY_VIEW, false);
   state.set(KEYS.NUM_CTX, 131072);
   state.set(KEYS.API, { chatStream: vi.fn(async () => {}) });
@@ -1898,6 +1899,17 @@ describe('input-area 命令', () => {
     expect(el('#toastContainer').textContent).toContain('已撤销上一轮对话');
   });
 
+  it('/undo 保存失败仍完成内存撤销', async () => {
+    const session = makeSession([msg('user', 'q'), msg('assistant', 'a')]);
+    state.set(KEYS.CURRENT_SESSION, session);
+    hoisted.saveSession.mockRejectedValueOnce(new Error('disk full'));
+    el<HTMLTextAreaElement>('#chatInput').value = '/undo';
+    await sendMessage();
+    expect(session.messages).toHaveLength(0);
+    expect(el('#toastContainer').textContent).toContain('已撤销上一轮对话');
+    expect(hoisted.logError).toHaveBeenCalled();
+  });
+
   it('/compress 参数校验、成功摘要、空摘要与异常', async () => {
     state.set(KEYS.CURRENT_SESSION, makeSession([msg('user', 'q')]));
     el<HTMLTextAreaElement>('#chatInput').value = '/compress';
@@ -1967,6 +1979,124 @@ describe('input-area 命令', () => {
     el<HTMLTextAreaElement>('#chatInput').value = '/compress';
     await sendMessage();
     expect(el('#toastContainer').textContent).toContain('中间消息已全部压缩');
+  });
+
+  it('/compress 进行中阻止向同一会话发送消息', async () => {
+    const eight = Array.from({ length: 8 }, (_, i) => msg(i % 2 ? 'assistant' : 'user', `m${i}`));
+    const session = makeSession(eight);
+    state.set(KEYS.CURRENT_SESSION, session);
+    let release: (() => void) | null = null;
+    const chatStream = vi.fn(async (_params: unknown, onChunk: (c: { message?: { content?: string } }) => void) => {
+      onChunk({ message: { content: '摘要' } });
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+    });
+    state.set(KEYS.API, { chatStream });
+
+    el<HTMLTextAreaElement>('#chatInput').value = '/compress';
+    const pending = sendMessage();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(chatStream).toHaveBeenCalled();
+    const before = session.messages.length;
+
+    el<HTMLTextAreaElement>('#chatInput').value = 'new message';
+    await sendMessage();
+    expect(hoisted.runAgentLoop).not.toHaveBeenCalled();
+    expect(session.messages).toHaveLength(before);
+    expect(el('#toastContainer').textContent).toContain('正在压缩上下文，请稍候');
+
+    release?.();
+    await pending;
+    expect(session.messages.some((m) => m.compressed)).toBe(true);
+    expect(state.get('_compressingSessionId')).toBeNull();
+  });
+
+  it('/compress 进行中仍允许向其他会话发送', async () => {
+    const eight = Array.from({ length: 8 }, (_, i) => msg(i % 2 ? 'assistant' : 'user', `m${i}`));
+    state.set(KEYS.CURRENT_SESSION, makeSession(eight, { id: 'compress-old' }));
+    let release: (() => void) | null = null;
+    state.set(KEYS.API, {
+      chatStream: vi.fn(async () => {
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+      }),
+    });
+
+    el<HTMLTextAreaElement>('#chatInput').value = '/compress';
+    const pending = sendMessage();
+    await new Promise((r) => setTimeout(r, 20));
+
+    const newSession = makeSession([], { id: 'compress-new' });
+    state.set(KEYS.CURRENT_SESSION, newSession);
+    el<HTMLTextAreaElement>('#chatInput').value = 'hello';
+    await sendMessage();
+    expect(hoisted.runAgentLoop).toHaveBeenCalledTimes(1);
+
+    release?.();
+    await pending;
+    expect(newSession.messages).toHaveLength(1);
+    expect(newSession.messages[0].content).toBe('hello');
+    expect(newSession.messages.some((m) => m.compressed)).toBe(false);
+    expect(state.get<ChatSession>(KEYS.CURRENT_SESSION)?.id).toBe('compress-new');
+  });
+
+  it('/compress 旧会话完成时不重建新会话的流式 DOM', async () => {
+    const eight = Array.from({ length: 8 }, (_, i) => msg(i % 2 ? 'assistant' : 'user', `m${i}`));
+    state.set(KEYS.CURRENT_SESSION, makeSession(eight, { id: 'compress-old-dom' }));
+    let releaseCompress: (() => void) | null = null;
+    state.set(KEYS.API, {
+      chatStream: vi.fn(async () => {
+        await new Promise<void>((resolve) => {
+          releaseCompress = resolve;
+        });
+      }),
+    });
+
+    el<HTMLTextAreaElement>('#chatInput').value = '/compress';
+    const compressPending = sendMessage();
+    await new Promise((r) => setTimeout(r, 20));
+
+    state.set(KEYS.CURRENT_SESSION, makeSession([], { id: 'compress-new-dom' }));
+    let releaseRun: (() => void) | null = null;
+    hoisted.runAgentLoop.mockImplementation(
+      async (_c: string, _i: string[], _h: unknown, cb: Record<string, (...args: never[]) => unknown>) => {
+        cb.onContent('streaming-b' as never);
+        await new Promise<void>((resolve) => {
+          releaseRun = resolve;
+        });
+      },
+    );
+    el<HTMLTextAreaElement>('#chatInput').value = 'hello';
+    const sendPending = sendMessage();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(el('#messagesContainer').textContent).toContain('streaming-b');
+
+    releaseCompress?.();
+    await compressPending;
+    expect(el('#messagesContainer').textContent).toContain('streaming-b');
+
+    releaseRun?.();
+    await sendPending;
+  });
+
+  it('/compress 保存失败仍完成内存压缩', async () => {
+    const eight = Array.from({ length: 8 }, (_, i) => msg(i % 2 ? 'assistant' : 'user', `m${i}`));
+    const session = makeSession(eight);
+    state.set(KEYS.CURRENT_SESSION, session);
+    state.set(KEYS.API, {
+      chatStream: vi.fn(async (_params: unknown, onChunk: (c: { message?: { content?: string } }) => void) => {
+        onChunk({ message: { content: '摘要' } });
+      }),
+    });
+    hoisted.saveSession.mockRejectedValueOnce(new Error('disk full'));
+
+    el<HTMLTextAreaElement>('#chatInput').value = '/compress';
+    await sendMessage();
+    expect(session.messages.some((m) => m.compressed)).toBe(true);
+    expect(el('#toastContainer').textContent).toContain('已压缩 4 条消息为摘要');
+    expect(hoisted.logError).toHaveBeenCalled();
   });
 
   it('/retry 无选中模型时回退会话模型，onDone 无迭代直接入库', async () => {

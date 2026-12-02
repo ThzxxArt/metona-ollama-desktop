@@ -34,6 +34,9 @@ let pendingVideoFrames: Array<{ name: string; base64: string; timestampSeconds: 
 let pendingVideoMeta: { fileName: string; duration: number; width: number; height: number } | null = null;
 let completedVideos: Array<{ fileName: string; duration: number; frames: Array<{ name: string; base64: string; timestampSeconds: number }> }> = [];
 
+/** 正在压缩上下文的会话 ID；期间禁止向同一会话发送新消息，避免覆盖压缩快照。 */
+const COMPRESSING_SESSION_KEY = '_compressingSessionId';
+
 const TEXT_EXTENSIONS = new Set([
   'txt','md','markdown','rst','log','csv','tsv',
   'py','pyw','pyi','js','mjs','cjs','ts','tsx','jsx',
@@ -783,7 +786,13 @@ async function handleUndo(): Promise<void> {
   logInfo(`撤销: 删除了 ${removedCount} 条消息`);
 
   const db = state.get<ChatDB | null>(KEYS.DB);
-  if (db) await db.saveSession(currentSession);
+  if (db) {
+    try {
+      await db.saveSession(currentSession);
+    } catch (err) {
+      logError('撤销后保存会话失败', (err as Error).message);
+    }
+  }
 
   clearMessagesDOM();
   renderMessages();
@@ -798,6 +807,10 @@ async function handleCompress(): Promise<void> {
   }
   if (state.get<boolean>(KEYS.IS_STREAMING)) {
     showToast('请先停止当前生成', 'warning');
+    return;
+  }
+  if (state.get<string | null>(COMPRESSING_SESSION_KEY, null) === currentSession.id) {
+    showToast('正在压缩上下文，请稍候', 'warning');
     return;
   }
 
@@ -834,6 +847,7 @@ async function handleCompress(): Promise<void> {
   }).join('\n');
 
   showToast('正在压缩上下文...', 'info');
+  state.set(COMPRESSING_SESSION_KEY, currentSession.id);
 
   try {
     let summary = '';
@@ -872,16 +886,32 @@ async function handleCompress(): Promise<void> {
     currentSession.messages = [...head, ...alreadyCompressed, summaryMsg, ...tail];
 
     const db = state.get<ChatDB | null>(KEYS.DB);
-    if (db) await db.saveSession(currentSession);
+    if (db) {
+      try {
+        await db.saveSession(currentSession);
+      } catch (err) {
+        logError('压缩后保存会话失败', (err as Error).message);
+      }
+    }
 
-    clearMessagesDOM();
-    renderMessages();
+    // 压缩期间用户可能已切换会话；此时只保存旧会话，不重建新会话的 DOM（避免打断新 run 的流式输出）。
+    const isActiveSession = state.get<ChatSession | null>(KEYS.CURRENT_SESSION)?.id === currentSession.id;
+    if (isActiveSession) {
+      clearMessagesDOM();
+      renderMessages();
+    }
 
     logInfo(`上下文压缩完成: ${uncompressedMiddle.length} 条 → 1 条摘要`);
-    showToast(`已压缩 ${uncompressedMiddle.length} 条消息为摘要`, 'success');
+    if (isActiveSession) {
+      showToast(`已压缩 ${uncompressedMiddle.length} 条消息为摘要`, 'success');
+    }
   } catch (err) {
     logError('上下文压缩失败', (err as Error).message);
     showToast(`压缩失败: ${(err as Error).message}`, 'error');
+  } finally {
+    if (state.get<string | null>(COMPRESSING_SESSION_KEY, null) === currentSession.id) {
+      state.set(COMPRESSING_SESSION_KEY, null);
+    }
   }
 }
 
@@ -952,6 +982,11 @@ function buildFileContentParts(fileContents: Array<{ name: string; language: str
 
 export async function sendMessage(): Promise<void> {
   const text = chatInputEl.value.trim();
+  const activeSessionId = state.get<ChatSession | null>(KEYS.CURRENT_SESSION)?.id;
+  if (activeSessionId && state.get<string | null>(COMPRESSING_SESSION_KEY, null) === activeSessionId) {
+    showToast('正在压缩上下文，请稍候', 'warning');
+    return;
+  }
 
   // ── v4.1 会话管理命令 ──
   if (text === '/retry') {
