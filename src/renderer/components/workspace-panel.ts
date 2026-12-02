@@ -4,7 +4,7 @@
  */
 
 import { logInfo, logError, logDebug } from '../services/log-service.js';
-import { escapeHtml, formatSize } from '../utils/utils.js';
+import { escapeHtml, formatSize, stableStringify } from '../utils/utils.js';
 import { addToolResultHighlighting, renderBrowserToolResult } from './chat-area.js';
 import { getEnabledToolDefinitions } from '../services/tool-registry.js';
 import { getWorkspaceDirPath as getSharedWorkspaceDirPath, setWorkspaceDirPath } from '../services/workspace-state.js';
@@ -868,17 +868,34 @@ export function addToolCard(tc: ToolCallRecord): void {
   updateToolsHint();
 }
 
+/** 工具参数指纹：同名并发调用按参数区分卡片；只存短哈希，避免大参数撑爆 DOM 属性。 */
+function toolArgsKey(tc: ToolCallRecord): string {
+  try {
+    const text = stableStringify(tc.arguments || {});
+    let hash = 5381;
+    for (let i = 0; i < text.length; i++) {
+      hash = ((hash << 5) + hash + text.charCodeAt(i)) & 0x7fffffff;
+    }
+    return hash.toString(36);
+  } catch {
+    return '';
+  }
+}
+
 /** 工具开始执行：将 pending 卡片升级为 running，或新增 running 卡片 */
 export function startToolCard(tc: ToolCallRecord): void {
-  // 查找是否有同名 pending 卡片（由 onToolCallPrepare 提前创建）
-  const pendingIdx = toolCards.findIndex(
-    c => c.name === tc.name && c.status === 'pending'
+  const argsKey = toolArgsKey(tc);
+  // 优先升级同名同参数的 pending 卡片；找不到时回退到同名 pending。
+  const exactPending = toolCards.findIndex(
+    (c) => c.name === tc.name && c.status === 'pending' && toolArgsKey(c) === argsKey,
   );
+  const pendingIdx =
+    exactPending !== -1 ? exactPending : toolCards.findIndex((c) => c.name === tc.name && c.status === 'pending');
   if (pendingIdx !== -1) {
     // 升级 pending → running，增量更新 DOM
     toolCards[pendingIdx] = tc;
     if (activeTab === 'tools') {
-      updateToolCardDOM(tc);
+      updateToolCardDOM(tc, pendingIdx);
     }
   } else {
     // 没有提前创建的 pending 卡片，走正常追加流程
@@ -889,17 +906,34 @@ export function startToolCard(tc: ToolCallRecord): void {
 
 /** 更新工具调用卡片状态（由外部调用）—— 增量更新 DOM，不触发全量重绘 */
 export function updateToolCard(tc: ToolCallRecord): void {
-  // 找到最后一个同名且 running/pending 的卡片（pending 被 onToolCallStart 更新为 running）
+  const argsKey = toolArgsKey(tc);
+  let matchedIdx = -1;
+  let fallbackIdx = -1;
   for (let i = toolCards.length - 1; i >= 0; i--) {
-    if (toolCards[i].name === tc.name && (toolCards[i].status === 'running' || toolCards[i].status === 'pending')) {
-      toolCards[i] = tc;
+    const card = toolCards[i];
+    if (card.name !== tc.name || (card.status !== 'running' && card.status !== 'pending')) continue;
+    if (toolArgsKey(card) === argsKey) {
+      matchedIdx = i;
       break;
+    }
+    if (fallbackIdx === -1) fallbackIdx = i;
+  }
+  const targetIdx = matchedIdx !== -1 ? matchedIdx : fallbackIdx;
+  if (targetIdx !== -1) {
+    toolCards[targetIdx] = tc;
+  } else {
+    // DOM 卡片丢失时 updateToolCardDOM 会回退追加；内存卡片也必须同步补上。
+    const completedIdx = toolCards.findIndex((c) => c.name === tc.name && toolArgsKey(c) === argsKey);
+    if (completedIdx !== -1) {
+      toolCards[completedIdx] = tc;
+    } else {
+      toolCards.push(tc);
     }
   }
 
   // 增量更新 DOM：只替换这一个卡片的 DOM 节点，保留其他卡片不动
   if (activeTab === 'tools') {
-    updateToolCardDOM(tc);
+    updateToolCardDOM(tc, targetIdx !== -1 ? targetIdx : undefined);
   }
   updateToolsHint();
 }
@@ -919,6 +953,7 @@ function appendToolCardDOM(tc: ToolCallRecord): void {
   const card = wrapper.firstElementChild as HTMLElement;
   if (card) {
     card.dataset.toolName = tc.name;
+    card.dataset.toolArgs = toolArgsKey(tc);
     container.appendChild(card);
     addToolResultHighlighting(card);
   }
@@ -927,19 +962,38 @@ function appendToolCardDOM(tc: ToolCallRecord): void {
 }
 
 /** 增量更新工具卡片 DOM 节点（找到 pending/running 状态的卡片并替换） */
-function updateToolCardDOM(tc: ToolCallRecord): void {
+function updateToolCardDOM(tc: ToolCallRecord, targetIndex?: number): void {
   const container = document.querySelector('#wsToolsOutput') as HTMLElement;
   if (!container) return;
 
   // P1-R4 修复：同名工具并发执行时 querySelector 只返回第一个匹配，可能更新到错误的卡片。
-  // 改为 querySelectorAll 查找所有同名 pending/running 卡片，取最后一个（最新的那个）更新。
-  // 这与 updateToolCard 函数（行 839-853）在 JS 数组层面反向遍历找最后一个 running/pending 的逻辑一致。
+  // 优先使用 toolCards 中的目标索引定位；索引不可用时再按名称 + 参数指纹匹配。
   const escapedName = escapeAttr(tc.name);
   const allRunningCards = Array.from(container.querySelectorAll(
     `.tool-call-card[data-tool-name="${escapedName}"].tool-call-running,` +
     `.tool-call-card[data-tool-name="${escapedName}"].tool-call-pending`
   )) as HTMLElement[];
-  const runningCard = allRunningCards.length > 0 ? allRunningCards[allRunningCards.length - 1] : null;
+  const argsKey = toolArgsKey(tc);
+  const exactCards = allRunningCards.filter((el) => el.dataset.toolArgs === argsKey);
+
+  let runningCard: HTMLElement | null = null;
+  if (typeof targetIndex === 'number') {
+    const byIndex = container.querySelectorAll('.tool-call-card')[targetIndex] as HTMLElement | undefined;
+    if (
+      byIndex &&
+      byIndex.dataset.toolName === tc.name &&
+      (byIndex.classList.contains('tool-call-running') || byIndex.classList.contains('tool-call-pending'))
+    ) {
+      runningCard = byIndex;
+    }
+  }
+  if (!runningCard) {
+    runningCard = exactCards.length > 0
+      ? exactCards[exactCards.length - 1]
+      : allRunningCards.length > 0
+        ? allRunningCards[allRunningCards.length - 1]
+        : null;
+  }
 
   if (runningCard) {
     const wrapper = document.createElement('div');
@@ -947,6 +1001,7 @@ function updateToolCardDOM(tc: ToolCallRecord): void {
     const newCard = wrapper.firstElementChild as HTMLElement;
     if (newCard) {
       newCard.dataset.toolName = tc.name;
+      newCard.dataset.toolArgs = toolArgsKey(tc);
       runningCard.replaceWith(newCard);
       addToolResultHighlighting(newCard);
       // 卡片内容变化后可能变高（如出现执行结果），跟随滚动
@@ -1155,7 +1210,7 @@ function renderToolCard(tc: ToolCallRecord): string {
     }
   }
 
-  return `<div class="tool-call-card ${statusClass}" data-tool-name="${escapeHtml(tc.name)}">
+  return `<div class="tool-call-card ${statusClass}" data-tool-name="${escapeHtml(tc.name)}" data-tool-args="${escapeHtml(toolArgsKey(tc))}">
     <div class="tool-call-header">
       <span class="tool-call-icon">${icon}</span>
       <span class="tool-call-name">${escapeHtml(name)}</span>

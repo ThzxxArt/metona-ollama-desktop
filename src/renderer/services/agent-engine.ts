@@ -438,14 +438,19 @@ async function handleExecuting(
     }
 
     // R6: 限制并行工具数量，避免过多并发导致资源争抢
-    const results: Array<[ToolCallRecord, string | null]> = [];
+    const results: Array<[ToolCallRecord, string | null, ToolCall]> = [];
     for (let i = 0; i < batch.length; i += MAX_PARALLEL_TOOLS) {
       const chunk = batch.slice(i, i + MAX_PARALLEL_TOOLS);
-      const chunkResults = await Promise.all(chunk.map((call) => executeSingleTool(call)));
+      const chunkResults = await Promise.all(
+        chunk.map(async (call): Promise<[ToolCallRecord, string | null, ToolCall]> => {
+          const [record, cacheKey] = await executeSingleTool(call);
+          return [record, cacheKey, call];
+        }),
+      );
       results.push(...chunkResults);
     }
 
-    for (const [record, cacheKey] of results) {
+    for (const [record, cacheKey, call] of results) {
       ctx.allToolRecords.push(record);
 
       // 工作区写操作后清理路径相关缓存，避免后续 read_file/list/search/diff 命中旧内容。
@@ -514,17 +519,13 @@ async function handleExecuting(
       }
       // ── post_tool Hook ──
       executeHooks('post_tool', ctx, { toolName: record.name, toolArgs: record.arguments, toolResult: record.result! }).catch(err => logWarn('post_tool hook 异常', String(err)));
-      // P0 修复: 使用参数匹配而非仅工具名匹配，避免同批次同名工具的错误关联
-      const matchedCall = batch.find(c =>
-        c.function.name === record.name &&
-        JSON.stringify(c.function.arguments) === JSON.stringify(record.arguments)
-      ) ?? batch.find(c => c.function.name === record.name)!;
+      // 使用执行时的原始 call 对象，避免同名同参数并发调用互相错配。
       if (record.status === 'success') {
-        callbacks.onToolCallResult(record.name, record.result!, matchedCall);
+        callbacks.onToolCallResult(record.name, record.result!, call);
       } else if (record.status === 'cancelled') {
-        callbacks.onToolCallError(record.name, '用户取消', matchedCall);
+        callbacks.onToolCallError(record.name, '用户取消', call);
       } else {
-        callbacks.onToolCallError(record.name, record.result?.error || '执行失败', matchedCall);
+        callbacks.onToolCallError(record.name, record.result?.error || '执行失败', call);
       }
     }
   }

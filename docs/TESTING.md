@@ -1,4 +1,4 @@
-# 测试指南（0.18.32）
+# 测试指南（0.18.33）
 
 ## 1. 分层
 
@@ -31,6 +31,7 @@
 | 回归 | 会话目标存入 LoopContext，旧 run 不受新目标覆盖                                                                           | `tests/agent-engine-flow.test.ts`                         |
 | 回归 | 工具结果截断不可变、最大轮次/空响应收尾、摘要回退                                                                          | `tests/tools-modules.test.ts`、`tests/agent-engine-flow.test.ts`、`tests/context-modules.test.ts` |
 | 回归 | 工具结果归档/截断信封边界与幂等                                                                                           | `tests/agent-safety.test.ts`、`tests/tool-result-envelope.test.ts`、`tests/agent-states.test.ts` |
+| 回归 | 同轮并发工具回调与工作空间卡片关联                                                                                        | `tests/agent-engine-flow.test.ts`、`tests/ui-components-workspace.test.ts` |
 | E2E  | Playwright Electron：设置、连接、工具面板                                                                               | `tests/e2e/*.spec.ts`                                     |
 
 ## 2. 常用命令
@@ -56,10 +57,10 @@ xvfb-run -a npm run test:e2e
 
 - 测试文件：94
 - E2E 文件：2（`tests/e2e/app.spec.ts` 与 `tests/e2e/layout.spec.ts`）
-- 通过：2061（2 skipped，均为平台条件跳过）
+- 通过：2062（2 skipped，均为平台条件跳过）
 - 跳过：2
-- 单元覆盖率（全仓 `src/**/*.ts`）：statements 94.29% / branches 85.49% / functions 94.78% / lines 95.52%
-- E2E 合并后覆盖率：statements 97.80% / branches 86.62% / functions 95.43% / lines 98.11%
+- 单元覆盖率（全仓 `src/**/*.ts`）：statements 94.26% / branches 85.41% / functions 94.74% / lines 95.50%
+- E2E 合并后覆盖率：statements 97.81% / branches 86.53% / functions 95.39% / lines 98.11%
 
 ## 4. 覆盖率门槛
 

@@ -114,6 +114,8 @@
 > **0.18.31** fixes three issues: tool-result truncation no longer mutates the original object; max-turn/final-empty runs no longer save summaries; summaries fall back to the latest non-empty assistant. Upgrades in place from 0.18.30.
 >
 > **0.18.32** fixes tool-result archive/truncation boundaries: archived content is re-wrapped in a full envelope, head/tail truncation repairs missing boundaries, and archive detection is idempotent. Upgrades in place from 0.18.31.
+>
+> **0.18.33** fixes concurrent same-turn tool association: agent callbacks use the original call object, workspace cards match by name + argument fingerprint, and a lost DOM card re-syncs the in-memory card. Upgrades in place from 0.18.32.
 
 ## Screenshots
 
@@ -137,11 +139,11 @@ Get the latest packages from [Releases](https://github.com/ThzxxArt/metona-ollam
 
 | Platform | Artifact | Notes |
 |---|---|---|
-| Windows x64 | `Metona.Ollama.Setup.v0.18.32.exe` | NSIS; unsigned, SmartScreen may warn |
-| Linux x64 | `Metona.Ollama.v0.18.32-x86_64.AppImage` | Portable; `chmod +x` then run |
-| Linux x64 | `metona-ollama_0.18.32_amd64.deb` | Debian / Ubuntu |
-| macOS x64 | `Metona.Ollama.v0.18.32-mac-x64.zip` | Unsigned, not notarized |
-| macOS arm64 | `Metona.Ollama.v0.18.32-mac-arm64.zip` | Apple Silicon |
+| Windows x64 | `Metona.Ollama.Setup.v0.18.33.exe` | NSIS; unsigned, SmartScreen may warn |
+| Linux x64 | `Metona.Ollama.v0.18.33-x86_64.AppImage` | Portable; `chmod +x` then run |
+| Linux x64 | `metona-ollama_0.18.33_amd64.deb` | Debian / Ubuntu |
+| macOS x64 | `Metona.Ollama.v0.18.33-mac-x64.zip` | Unsigned, not notarized |
+| macOS arm64 | `Metona.Ollama.v0.18.33-mac-arm64.zip` | Apple Silicon |
 
 Each release includes `SHA256SUMS.txt`. On macOS, if Gatekeeper blocks the app:
 
@@ -305,8 +307,8 @@ Stack: Electron 45 · TypeScript 6.0 · Vite 8 · Vitest 5 · `node:sqlite` · z
 ## Release
 
 ```bash
-git tag v0.18.32
-git push origin v0.18.32
+git tag v0.18.33
+git push origin v0.18.33
 ```
 
 GitHub Actions builds Windows / Linux / macOS artifacts, writes `SHA256SUMS.txt`, and creates the release.

@@ -537,6 +537,8 @@ describe('runAgentLoop 工具执行', () => {
     await runAgentLoop('写两次', [], [], callbacks);
     expect(hoisted.executeTool).toHaveBeenCalledTimes(2);
     expect(callbacks.onToolCallResult).toHaveBeenCalledTimes(2);
+    const resultCalls = vi.mocked(callbacks.onToolCallResult).mock.calls.map(([, , call]) => call);
+    expect(resultCalls[0]).not.toBe(resultCalls[1]);
   });
 
   it('文本工具调用兜底解析后执行', async () => {

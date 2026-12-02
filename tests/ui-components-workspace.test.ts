@@ -474,6 +474,36 @@ describe('workspace 工具卡片', () => {
     await new Promise((r) => setTimeout(r, 20));
     expect(document.querySelectorAll('#wsToolsOutput .tool-call-card').length).toBe(1);
     expect(lastToolCard().textContent).toContain('✅ 完成');
+
+    // 内存卡片也必须同步补上，切换页签重绘后不能消失
+    switchToTab('files');
+    switchToTab('tools');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(document.querySelectorAll('#wsToolsOutput .tool-call-card').length).toBe(1);
+    expect(lastToolCard().textContent).toContain('✅ 完成');
+  });
+
+  it('同名并发卡片按参数匹配，结果更新到正确卡片', async () => {
+    clearToolCardsExternal();
+    addToolCard(tool('read_file', { path: 'a.txt' }, null, 'pending'));
+    addToolCard(tool('read_file', { path: 'b.txt' }, null, 'pending'));
+    startToolCard(tool('read_file', { path: 'a.txt' }, null, 'running'));
+    startToolCard(tool('read_file', { path: 'b.txt' }, null, 'running'));
+    await new Promise((r) => setTimeout(r, 20));
+
+    // a 先完成，仍应更新第一张卡片，而不是最后一张 running。
+    updateToolCard(tool('read_file', { path: 'a.txt' }, { success: true, content: 'A' }, 'success'));
+    await new Promise((r) => setTimeout(r, 20));
+    const cards = Array.from(document.querySelectorAll('#wsToolsOutput .tool-call-card')) as HTMLElement[];
+    expect(cards[0].textContent).toContain('✅ 完成');
+    expect(cards[0].textContent).toContain('A');
+    expect(cards[1].textContent).toContain('🔄 执行中');
+
+    updateToolCard(tool('read_file', { path: 'b.txt' }, { success: true, content: 'B' }, 'success'));
+    await new Promise((r) => setTimeout(r, 20));
+    const after = Array.from(document.querySelectorAll('#wsToolsOutput .tool-call-card')) as HTMLElement[];
+    expect(after[1].textContent).toContain('✅ 完成');
+    expect(after[1].textContent).toContain('B');
   });
 
   it('browser 截图卡片只显示尺寸，不渲染 base64', async () => {
