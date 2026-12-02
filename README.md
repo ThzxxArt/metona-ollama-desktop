@@ -51,7 +51,7 @@
 - **更新检查**：启动后异步检查 GitHub Release，只提示，不静默安装。
 
 > [!WARNING]
-> **0.18.39** 会话/模型回调归属修复：Agent 与重试切换会话后不再向新会话追加 placeholder、流式内容或工具卡片；模型能力检测的旧响应不再覆盖新选择。可直接覆盖 0.18.38。
+> **0.18.40** 连接状态展示修复：运行中模型名转义，连接/版本/运行列表只采用最新响应；API 不可用时清除旧状态并显示断开。可直接覆盖 0.18.39。
 
 ## 界面预览
 
@@ -75,11 +75,11 @@
 
 | 平台 | 产物 | 说明 |
 |---|---|---|
-| Windows x64 | `Metona.Ollama.Setup.v0.18.39.exe` | NSIS 安装包；未签名，SmartScreen 可能提示 |
-| Linux x64 | `Metona.Ollama.v0.18.39-x86_64.AppImage` | 免安装，`chmod +x` 后运行 |
-| Linux x64 | `metona-ollama_0.18.39_amd64.deb` | Debian / Ubuntu 安装包 |
-| macOS x64 | `Metona.Ollama.v0.18.39-mac-x64.zip` | 未签名、未公证 |
-| macOS arm64 | `Metona.Ollama.v0.18.39-mac-arm64.zip` | Apple Silicon |
+| Windows x64 | `Metona.Ollama.Setup.v0.18.40.exe` | NSIS 安装包；未签名，SmartScreen 可能提示 |
+| Linux x64 | `Metona.Ollama.v0.18.40-x86_64.AppImage` | 免安装，`chmod +x` 后运行 |
+| Linux x64 | `metona-ollama_0.18.40_amd64.deb` | Debian / Ubuntu 安装包 |
+| macOS x64 | `Metona.Ollama.v0.18.40-mac-x64.zip` | 未签名、未公证 |
+| macOS arm64 | `Metona.Ollama.v0.18.40-mac-arm64.zip` | Apple Silicon |
 
 每个 Release 附带 `SHA256SUMS.txt`。macOS 首次打开如被拦截，可在“系统设置 → 隐私与安全性”中允许，或执行：
 
@@ -256,8 +256,8 @@ npm start
 ## 发布
 
 ```bash
-git tag v0.18.39
-git push origin v0.18.39
+git tag v0.18.40
+git push origin v0.18.40
 ```
 
 GitHub Actions 会构建 Windows / Linux / macOS 产物，生成 `SHA256SUMS.txt` 并创建 Release。发布流程见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#发布)。

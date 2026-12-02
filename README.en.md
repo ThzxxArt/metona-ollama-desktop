@@ -128,6 +128,8 @@
 > **0.18.38** fixes history and undo races: search/pagination only apply the latest response, rapid session clicks load only the last one, load failures show a clear message, and undo no longer rebuilds a newly active session's DOM after a save. Upgrades in place from 0.18.37.
 >
 > **0.18.39** fixes callback ownership: agent/retry callbacks no longer append placeholders, streaming text, or tool cards to a newly active session, and stale model-capability responses no longer overwrite the latest selection. Upgrades in place from 0.18.38.
+>
+> **0.18.40** fixes header status races and escaping: running-model names are escaped, connection/version/running-model responses only apply when latest, and removing the API clears stale state. Upgrades in place from 0.18.39.
 
 ## Screenshots
 
@@ -151,11 +153,11 @@ Get the latest packages from [Releases](https://github.com/ThzxxArt/metona-ollam
 
 | Platform | Artifact | Notes |
 |---|---|---|
-| Windows x64 | `Metona.Ollama.Setup.v0.18.39.exe` | NSIS; unsigned, SmartScreen may warn |
-| Linux x64 | `Metona.Ollama.v0.18.39-x86_64.AppImage` | Portable; `chmod +x` then run |
-| Linux x64 | `metona-ollama_0.18.39_amd64.deb` | Debian / Ubuntu |
-| macOS x64 | `Metona.Ollama.v0.18.39-mac-x64.zip` | Unsigned, not notarized |
-| macOS arm64 | `Metona.Ollama.v0.18.39-mac-arm64.zip` | Apple Silicon |
+| Windows x64 | `Metona.Ollama.Setup.v0.18.40.exe` | NSIS; unsigned, SmartScreen may warn |
+| Linux x64 | `Metona.Ollama.v0.18.40-x86_64.AppImage` | Portable; `chmod +x` then run |
+| Linux x64 | `metona-ollama_0.18.40_amd64.deb` | Debian / Ubuntu |
+| macOS x64 | `Metona.Ollama.v0.18.40-mac-x64.zip` | Unsigned, not notarized |
+| macOS arm64 | `Metona.Ollama.v0.18.40-mac-arm64.zip` | Apple Silicon |
 
 Each release includes `SHA256SUMS.txt`. On macOS, if Gatekeeper blocks the app:
 
@@ -319,8 +321,8 @@ Stack: Electron 45 · TypeScript 6.0 · Vite 8 · Vitest 5 · `node:sqlite` · z
 ## Release
 
 ```bash
-git tag v0.18.39
-git push origin v0.18.39
+git tag v0.18.40
+git push origin v0.18.40
 ```
 
 GitHub Actions builds Windows / Linux / macOS artifacts, writes `SHA256SUMS.txt`, and creates the release.

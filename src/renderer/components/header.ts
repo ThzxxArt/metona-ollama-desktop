@@ -3,13 +3,16 @@
  */
 
 import { state, KEYS } from '../state/state.js';
-import { formatSize } from '../utils/utils.js';
+import { formatSize, escapeHtml } from '../utils/utils.js';
 import { OllamaAPI } from '../api/ollama.js';
 import { LLM_PROVIDER_LABELS, type LlmProvider } from '../../shared/contracts/ollama.js';
 import { logConnection, logError, logDebug, logInfo } from '../services/log-service.js';
 import { openModal, closeModal } from './modal.js';
 
 let connStatusEl: HTMLElement;
+let connectionCheckSeq = 0;
+let connectionInfoSeq = 0;
+let runningModelsSeq = 0;
 
 const LOG_COLLAPSED_KEY = 'metona.layout.logCollapsed';
 const WORKSPACE_COLLAPSED_KEY = 'metona.layout.workspaceCollapsed';
@@ -318,13 +321,18 @@ export function initHeader(): void {
 
 export async function checkConnection(): Promise<{ ok: boolean; version?: { version: string }; error?: Error }> {
   const api = state.get<OllamaAPI>(KEYS.API);
-  if (!api) return { ok: false, error: new Error('API 未初始化') };
+  if (!api) {
+    connectionCheckSeq++;
+    return { ok: false, error: new Error('API 未初始化') };
+  }
+  const requestId = ++connectionCheckSeq;
 
   connStatusEl.className = 'conn-status pending';
   connStatusEl.querySelector('.status-label')!.textContent = '连接中...';
 
   try {
     const version = await api.getVersion();
+    if (requestId !== connectionCheckSeq) return { ok: true, version };
     const connection = state.get<{ provider?: LlmProvider } | null>('connection', null);
     const provider = version.provider ?? connection?.provider ?? 'ollama';
     const label = provider === 'ollama' ? `Ollama v${version.version}` : LLM_PROVIDER_LABELS[provider];
@@ -334,6 +342,7 @@ export async function checkConnection(): Promise<{ ok: boolean; version?: { vers
     logConnection('connected', label);
     return { ok: true, version };
   } catch (err) {
+    if (requestId !== connectionCheckSeq) return { ok: false, error: err as Error };
     connStatusEl.className = 'conn-status disconnected';
     connStatusEl.title = '未连接';
     connStatusEl.querySelector('.status-label')!.textContent = '未连接';
@@ -343,11 +352,18 @@ export async function checkConnection(): Promise<{ ok: boolean; version?: { vers
 }
 
 export async function updateConnectionInfo(): Promise<void> {
-  const api = state.get<OllamaAPI>(KEYS.API);
-  if (!api) return;
-
   const badge = document.querySelector('#connBadge')!;
   const verEl = document.querySelector('#serverVersion')!;
+  const api = state.get<OllamaAPI>(KEYS.API);
+  if (!api) {
+    connectionInfoSeq++;
+    badge.textContent = '✗ 未连接';
+    badge.className = 'status-badge error';
+    verEl.textContent = '';
+    return;
+  }
+  const requestId = ++connectionInfoSeq;
+
   const connection = state.get<{ provider?: LlmProvider; mode?: string; remoteKind?: string } | null>(
     'connection',
     null,
@@ -368,11 +384,13 @@ export async function updateConnectionInfo(): Promise<void> {
 
   try {
     const version = await api.getVersion();
+    if (requestId !== connectionInfoSeq) return;
     badge.textContent = `✓ 已连接 · ${modeLabel}`;
     badge.className = 'status-badge success';
     verEl.textContent = provider === 'ollama' ? `v${version.version}` : LLM_PROVIDER_LABELS[provider];
     logInfo(`LLM 服务版本: ${version.version}（${modeLabel}）`);
   } catch (err) {
+    if (requestId !== connectionInfoSeq) return;
     badge.textContent = '✗ 未连接';
     badge.className = 'status-badge error';
     verEl.textContent = '';
@@ -381,12 +399,18 @@ export async function updateConnectionInfo(): Promise<void> {
 }
 
 export async function updateRunningModels(): Promise<void> {
-  const api = state.get<OllamaAPI>(KEYS.API);
-  if (!api) return;
-
   const container = document.querySelector('#runningModels')!;
+  const api = state.get<OllamaAPI>(KEYS.API);
+  if (!api) {
+    runningModelsSeq++;
+    container.innerHTML = '<p class="text-muted">无法获取运行信息</p>';
+    return;
+  }
+  const requestId = ++runningModelsSeq;
+
   try {
     const data = await api.psModels();
+    if (requestId !== runningModelsSeq) return;
     if (!data.models || data.models.length === 0) {
       container.innerHTML = '<p class="text-muted">无运行中的模型</p>';
       logDebug('运行中模型: 0');
@@ -396,7 +420,7 @@ export async function updateRunningModels(): Promise<void> {
       .map(
         (m) => `
       <div class="running-model">
-        <span class="model-name">${m.name}</span>
+        <span class="model-name">${escapeHtml(m.name)}</span>
         <span class="model-vram">${formatSize(m.size_vram || 0)} VRAM${m.context_length ? ` · ${Math.round(m.context_length / 1024)}K ctx` : ''}</span>
       </div>
     `,
@@ -404,6 +428,7 @@ export async function updateRunningModels(): Promise<void> {
       .join('');
     logDebug(`运行中模型: ${data.models.length}`, data.models.map((m) => m.name).join(', '));
   } catch {
+    if (requestId !== runningModelsSeq) return;
     container.innerHTML = '<p class="text-muted">无法获取运行信息</p>';
   }
 }

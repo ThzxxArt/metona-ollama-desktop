@@ -354,9 +354,106 @@ describe('header', () => {
     await updateRunningModels();
     expect(el('#runningModels').textContent).toContain('无法获取运行信息');
 
+    el('#runningModels').innerHTML = '';
     state.set(KEYS.API, undefined);
     await updateRunningModels();
     expect(el('#runningModels').textContent).toContain('无法获取运行信息');
+  });
+
+  it('updateRunningModels 转义模型名且旧响应不覆盖新列表', async () => {
+    let resolveFirst!: (v: unknown) => void;
+    let resolveSecond!: (v: unknown) => void;
+    const psModels = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveFirst = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveSecond = resolve;
+          }),
+      );
+    state.set(KEYS.API, makeApi({ psModels }) as never);
+
+    const first = updateRunningModels();
+    const second = updateRunningModels();
+    resolveSecond({ models: [{ name: '<img src=x onerror=alert(1)>', size_vram: 0 }] });
+    await second;
+    expect(el('#runningModels').textContent).toContain('<img src=x onerror=alert(1)>');
+    expect(el('#runningModels').innerHTML).not.toContain('<img');
+
+    resolveFirst({ models: [{ name: 'stale-model', size_vram: 0 }] });
+    await first;
+    expect(el('#runningModels').innerHTML).not.toContain('stale-model');
+  });
+
+  it('updateConnectionInfo 无 API 显示断开且旧响应不覆盖新状态', async () => {
+    let resolveFirst!: (v: unknown) => void;
+    let resolveSecond!: (v: unknown) => void;
+    const getVersion = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveFirst = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveSecond = resolve;
+          }),
+      );
+    state.set(KEYS.API, makeApi({ getVersion }) as never);
+
+    const first = updateConnectionInfo();
+    const second = updateConnectionInfo();
+    resolveSecond({ version: '2.0.0' });
+    await second;
+    expect(el('#serverVersion').textContent).toBe('v2.0.0');
+
+    resolveFirst({ version: '1.0.0' });
+    await first;
+    expect(el('#serverVersion').textContent).toBe('v2.0.0');
+
+    state.set(KEYS.API, undefined);
+    await updateConnectionInfo();
+    expect(el('#connBadge').textContent).toBe('✗ 未连接');
+  });
+
+  it('checkConnection 旧响应不覆盖最新状态', async () => {
+    let rejectFirst!: (e: unknown) => void;
+    let resolveSecond!: (v: unknown) => void;
+    const getVersion = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            rejectFirst = reject;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveSecond = resolve;
+          }),
+      );
+    state.set(KEYS.API, makeApi({ getVersion }) as never);
+
+    const first = checkConnection();
+    const second = checkConnection();
+    resolveSecond({ version: 'v2', provider: 'ollama' });
+    await second;
+    expect(el('#connStatus .status-label').textContent).toBe('已连接');
+
+    rejectFirst(new Error('old failure'));
+    await first;
+    expect(el('#connStatus .status-label').textContent).toBe('已连接');
+    expect(el('#connStatus').className).toBe('conn-status connected');
   });
 
   it('响应式折叠控件切换并持久化布局状态', () => {
