@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { buildToolResultEnvelope, escapeToolResultBoundaries } from '../src/renderer/services/tool-result-envelope.js';
+import {
+  buildToolResultEnvelope,
+  ensureToolResultEnvelope,
+  escapeToolResultBoundaries,
+} from '../src/renderer/services/tool-result-envelope.js';
 
 describe('tool-result-envelope — 边界转义', () => {
   it('普通内容保持原样并生成标准信封', () => {
@@ -37,5 +41,20 @@ describe('tool-result-envelope — 边界转义', () => {
     const embedded = firstLine.slice('<<<TOOL_RESULT_START name="'.length, -4);
     expect(embedded).not.toMatch(/["<>\s]/);
     expect(embedded).toContain('mcp_x__evil');
+  });
+
+  it('截断后的信封可补齐被切掉的开始/结束边界', () => {
+    const original = `<<<TOOL_RESULT_START name="read_file">>>\n${'x'.repeat(6000)}\n<<<TOOL_RESULT_END>>>`;
+
+    const headCut = original.slice(0, 5000);
+    const headFixed = ensureToolResultEnvelope('read_file', original, headCut);
+    expect(headFixed.trimEnd().endsWith('<<<TOOL_RESULT_END>>>')).toBe(true);
+
+    const tailCut = original.slice(-5000);
+    const tailFixed = ensureToolResultEnvelope('read_file', original, tailCut);
+    expect(tailFixed.startsWith('<<<TOOL_RESULT_START name="read_file">>>')).toBe(true);
+
+    expect(ensureToolResultEnvelope('read_file', 'plain', 'plain-cut')).toBe('plain-cut');
+    expect(ensureToolResultEnvelope('read_file', original, original)).toBe(original);
   });
 });

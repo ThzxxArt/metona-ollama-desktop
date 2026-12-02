@@ -17,6 +17,7 @@ import { logInfo } from './log-service.js';
 import { stableStringify } from '../utils/utils.js';
 import { evaluateCommand } from '../../shared/security/command-policy.js';
 import { isPathInside, normalizePath, resolveAgainstWorkspace } from '../../shared/security/path-policy.js';
+import { buildToolResultEnvelope } from './tool-result-envelope.js';
 
 // ═══════════════════════════════════════════════════════════════
 // R51: 工具结果离线存储
@@ -41,14 +42,25 @@ export function storeToolResult(toolName: string, fullContent: string): string {
 /** 将旧工具结果消息精简为引用格式 */
 export function compactOldToolResult(msg: OllamaMessage): OllamaMessage {
   if (msg.role !== 'tool' || !msg.content) return msg;
-  if (msg.content.startsWith('[工具结果已归档]')) return msg;
+  if (msg.content.includes('[工具结果已归档')) return msg;
   if (msg.content.length > 1500) {
     const refId = storeToolResult(msg.tool_name || 'unknown', msg.content);
-    const summary = msg.content.slice(0, 500);
     const totalLen = msg.content.length;
+    const archiveNotice = `[工具结果已归档 ref=${refId} 完整内容 ${totalLen} 字符已离线存储，如需查看完整结果请重新调用工具]`;
+
+    if (msg.content.startsWith('<<<TOOL_RESULT_START')) {
+      const body = msg.content
+        .replace(/^<<<TOOL_RESULT_START[^>]*>>>\r?\n?/, '')
+        .replace(/\r?\n?<<<TOOL_RESULT_END>>>\s*$/, '');
+      return {
+        ...msg,
+        content: buildToolResultEnvelope(msg.tool_name || 'unknown', `${body.slice(0, 500)}\n\n${archiveNotice}`),
+      };
+    }
+
     return {
       ...msg,
-      content: `${summary}\n\n[工具结果已归档 ref=${refId} 完整内容 ${totalLen} 字符已离线存储，如需查看完整结果请重新调用工具]`,
+      content: `${msg.content.slice(0, 500)}\n\n${archiveNotice}`,
     };
   }
   return msg;

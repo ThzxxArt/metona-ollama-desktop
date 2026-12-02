@@ -260,6 +260,17 @@ describe('handleObserving', () => {
     expect(ctx.messages[0].content).toContain('R95截断');
   });
 
+  it('高压力截断信封结果时保留结束边界', async () => {
+    hoisted.calculateContextStats.mockReturnValue(stats({ pressureInfo: { level: 'high' } }));
+    const envelope = `<<<TOOL_RESULT_START name="read_file">>>\n${'x'.repeat(6000)}\n<<<TOOL_RESULT_END>>>`;
+    const messages: OllamaMessage[] = [{ role: 'tool', content: envelope, tool_name: 'read_file' }];
+    while (messages.length < 20) messages.push({ role: 'user', content: 'u' });
+    const ctx = makeCtx({ loopCount: 20, messages });
+    await handleObserving(ctx, null);
+    expect(ctx.messages[0].content).toContain('R95截断');
+    expect(ctx.messages[0].content.trimEnd().endsWith('<<<TOOL_RESULT_END>>>')).toBe(true);
+  });
+
   it('高压力且无压缩决策时合并连续消息', async () => {
     hoisted.calculateContextStats.mockReturnValue(stats({ pressureInfo: { level: 'medium' } }));
     const ctx = makeCtx({ messages: [{ role: 'user', content: 'a' }] });

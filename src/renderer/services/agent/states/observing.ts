@@ -24,6 +24,7 @@ import { recordIteration } from '../../agent-metrics.js';
 import { executeHooks } from '../../hooks.js';
 import { isAborted } from '../runtime.js';
 import { S, transition } from '../state.js';
+import { ensureToolResultEnvelope } from '../../tool-result-envelope.js';
 import {
   HARNESS_BUDGET,
   getToolMessageLimit,
@@ -123,7 +124,7 @@ export async function handleObserving(ctx: LoopContext, _currentSession: ChatSes
         m.role === 'tool' &&
         m.content &&
         m.content.length > HARNESS_BUDGET.archiveMinChars &&
-        !m.content.startsWith('[工具结果已归档]')
+        !m.content.includes('[工具结果已归档')
       ) {
         ctx.messages[i] = compactOldToolResult(m);
         compactedCount++;
@@ -171,7 +172,11 @@ export async function handleObserving(ctx: LoopContext, _currentSession: ChatSes
         if (m.role === 'tool' && m.content && m.content.length > maxLen) {
           ctx.messages[i] = {
             ...m,
-            content: smartTruncateByToolType(m.tool_name || 'unknown', m.content, maxLen),
+            content: ensureToolResultEnvelope(
+              m.tool_name || 'unknown',
+              m.content,
+              smartTruncateByToolType(m.tool_name || 'unknown', m.content, maxLen),
+            ),
           };
           truncatedCount++;
         }

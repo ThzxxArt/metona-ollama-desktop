@@ -202,6 +202,17 @@ describe('compactOldToolResult', () => {
     const msg = { role: 'tool' as const, content: '[工具结果已归档 ref=xxx]', tool_name: 'read_file' };
     expect(compactOldToolResult(msg).content).toBe(msg.content);
   });
+
+  it('归档信封结果时保留完整边界并保持幂等', () => {
+    const envelope = `<<<TOOL_RESULT_START name="read_file">>>\n${'x'.repeat(2000)}\n<<<TOOL_RESULT_END>>>`;
+    const out = compactOldToolResult({ role: 'tool', content: envelope, tool_name: 'read_file' });
+    expect(out.content.startsWith('<<<TOOL_RESULT_START name="read_file">>>')).toBe(true);
+    expect(out.content.match(/<<<TOOL_RESULT_END>>>/g)).toHaveLength(1);
+    expect(out.content).toContain('[工具结果已归档');
+
+    const again = compactOldToolResult(out);
+    expect(again.content).toBe(out.content);
+  });
 });
 
 describe('storeToolResult / 归档引用', () => {

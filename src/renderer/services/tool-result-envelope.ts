@@ -18,6 +18,19 @@ function sanitizeEnvelopeName(toolName: string): string {
   return safe || 'unknown';
 }
 
+/**
+ * 截断/归档信封内容后补齐可能被切掉的开始/结束边界。
+ * 仅当原始内容本身是信封时生效，普通 tool 文本保持原样。
+ */
+export function ensureToolResultEnvelope(toolName: string, original: string, truncated: string): string {
+  if (!original.startsWith('<<<TOOL_RESULT_START')) return truncated;
+  const start = truncated.startsWith('<<<TOOL_RESULT_START')
+    ? ''
+    : `<<<TOOL_RESULT_START name="${sanitizeEnvelopeName(toolName)}">>>\n`;
+  const end = truncated.trimEnd().endsWith('<<<TOOL_RESULT_END>>>') ? '' : '\n<<<TOOL_RESULT_END>>>';
+  return `${start}${truncated}${end}`;
+}
+
 export function buildToolResultEnvelope(toolName: string, payload: unknown, header?: string): string {
   const raw = typeof payload === 'string' ? payload : (JSON.stringify(payload) ?? String(payload));
   const body = escapeToolResultBoundaries(raw);
