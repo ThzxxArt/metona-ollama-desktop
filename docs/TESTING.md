@@ -1,4 +1,4 @@
-# 测试指南（0.18.43）
+# 测试指南（0.18.44）
 
 ## 1. 分层
 
@@ -42,6 +42,7 @@
 | 回归 | 已保存模型缺失时的占位与选择保留                                                                                           | `tests/ui-components.test.ts`                        |
 | 回归 | 重试预保存、记忆/MCP 列表竞态与操作失败降级                                                                               | `tests/ui-components-chat.test.ts`、`tests/ui-components-panels.test.ts` |
 | 回归 | 设置面板 MCP/工具模式/SearXNG 保存失败反馈                                                                                 | `tests/ui-components.test.ts`、`tests/ui-components-panels.test.ts` |
+| 回归 | 设置面板异步失败统一提示与回滚                                                                                             | `tests/ui-components.test.ts`、`tests/ui-components-panels.test.ts` |
 | E2E  | Playwright Electron：设置、连接、工具面板                                                                               | `tests/e2e/*.spec.ts`                                     |
 
 ## 2. 常用命令

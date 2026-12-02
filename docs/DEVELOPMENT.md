@@ -1,4 +1,4 @@
-# 开发指南（0.18.43）
+# 开发指南（0.18.44）
 
 ## 1. 环境
 
@@ -200,8 +200,8 @@ npm run dist:mac     # x64 + arm64 zip
 ## 11. 发布
 
 ```bash
-git tag v0.18.43
-git push origin v0.18.43
+git tag v0.18.44
+git push origin v0.18.44
 ```
 
 `.github/workflows/release.yml` 会：
