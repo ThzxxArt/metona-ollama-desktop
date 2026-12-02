@@ -150,6 +150,7 @@ import { initKeybindManager, getKeybindsByCategory } from '../src/renderer/compo
 import { initToast, showToast } from '../src/renderer/components/toast.js';
 import { formatTime } from '../src/renderer/utils/utils.js';
 import { state, KEYS } from '../src/renderer/state/state.js';
+import { beginRun, resetRunContext } from '../src/renderer/services/agent/run-context.js';
 import type { ChatSession, ChatMessage, ToolCall } from '../src/renderer/types.js';
 
 function el<T extends HTMLElement>(sel: string): T {
@@ -250,6 +251,7 @@ beforeAll(() => {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  resetRunContext();
   hoisted.lastCallbacks = null;
   hoisted.videoProgress = null;
   hoisted.runAgentLoop.mockImplementation(async () => {});
@@ -1741,6 +1743,122 @@ describe('input-area 命令', () => {
       .messages.filter((m) => m.role === 'assistant')
       .at(-1)!;
     expect(assistant.content).toBe('retry final');
+  });
+
+  it('/retry 最终空文本但含工具记录时仍入库', async () => {
+    const session = makeSession([msg('user', 'q'), msg('assistant', 'a')]);
+    state.set(KEYS.CURRENT_SESSION, session);
+    hoisted.runAgentLoop.mockImplementation(
+      async (_c: string, _i: string[], _h: unknown, cb: Record<string, (...args: never[]) => unknown>) => {
+        hoisted.lastCallbacks = cb;
+      },
+    );
+    el<HTMLTextAreaElement>('#chatInput').value = '/retry';
+    await sendMessage();
+
+    const cb = hoisted.lastCallbacks!;
+    await cb.onNewIteration([] as never, {} as never);
+    cb.onToolCallResult(
+      'read_file' as never,
+      { success: true, content: 'ok' } as never,
+      { type: 'function', function: { name: 'read_file', arguments: { path: 'a.txt' } } } as never,
+    );
+    await cb.onDone('' as never, [] as never, {} as never);
+
+    const assistants = state.get<ChatSession>(KEYS.CURRENT_SESSION)!.messages.filter((m) => m.role === 'assistant');
+    const last = assistants.at(-1)!;
+    expect(last.content).toBe('');
+    expect(last.toolCalls).toHaveLength(1);
+  });
+
+  it('/retry 运行中切换会话：最终消息写入旧会话并持久化', async () => {
+    const oldSession = makeSession([msg('user', 'q'), msg('assistant', 'a')], {
+      id: 'retry-old',
+      title: '旧会话',
+    });
+    state.set(KEYS.CURRENT_SESSION, oldSession);
+    let releaseRun: (() => void) | null = null;
+    hoisted.runAgentLoop.mockImplementation(
+      async (_c: string, _i: string[], _h: unknown, cb: Record<string, (...args: never[]) => unknown>) => {
+        hoisted.lastCallbacks = cb;
+        await new Promise<void>((resolve) => {
+          releaseRun = resolve;
+        });
+      },
+    );
+
+    el<HTMLTextAreaElement>('#chatInput').value = '/retry';
+    const pending = sendMessage();
+    await new Promise((r) => setTimeout(r, 20));
+
+    const newSession = makeSession([], { id: 'retry-new', title: '新会话' });
+    state.set(KEYS.CURRENT_SESSION, newSession);
+
+    await hoisted.lastCallbacks!.onDone('retry done' as never, [] as never, { eval_count: 1 } as never);
+    releaseRun?.();
+    await pending;
+
+    expect(oldSession.messages.at(-1)?.content).toBe('retry done');
+    expect(newSession.messages).toHaveLength(0);
+    expect(state.get(KEYS.CURRENT_SESSION)).toBe(newSession);
+    expect(hoisted.saveSession).toHaveBeenCalledWith(expect.objectContaining({ id: 'retry-old' }));
+  });
+
+  it('/retry 中止保存 partial 并显示已停止', async () => {
+    const session = makeSession([msg('user', 'q'), msg('assistant', 'a')]);
+    state.set(KEYS.CURRENT_SESSION, session);
+    state.set('_abortToolRecords', [
+      { name: 'read_file', arguments: {}, result: null, status: 'success', timestamp: 1 },
+    ]);
+    hoisted.runAgentLoop.mockImplementation(
+      async (_c: string, _i: string[], _h: unknown, cb: Record<string, (...args: never[]) => unknown>) => {
+        hoisted.lastCallbacks = cb;
+        cb.onContent('partial retry' as never);
+        const err = new Error('aborted');
+        err.name = 'AbortError';
+        throw err;
+      },
+    );
+    el<HTMLTextAreaElement>('#chatInput').value = '/retry';
+    await sendMessage();
+
+    const partial = state
+      .get<ChatSession>(KEYS.CURRENT_SESSION)!
+      .messages.filter((m) => m.role === 'assistant')
+      .at(-1)!;
+    expect(partial.stopped).toBe(true);
+    expect(partial.content).toBe('partial retry');
+    expect(partial.toolCalls).toHaveLength(1);
+    expect(el('#messagesContainer').textContent).toContain('已停止生成');
+    expect(state.get('_abortToolRecords')).toBeNull();
+  });
+
+  it('/retry 中止无有效内容时不入库', async () => {
+    const session = makeSession([msg('user', 'q'), msg('assistant', 'a')]);
+    state.set(KEYS.CURRENT_SESSION, session);
+    hoisted.runAgentLoop.mockImplementation(async () => {
+      const err = new Error('aborted');
+      err.name = 'AbortError';
+      throw err;
+    });
+    el<HTMLTextAreaElement>('#chatInput').value = '/retry';
+    await sendMessage();
+
+    expect(session.messages.filter((m) => m.role === 'assistant')).toHaveLength(0);
+    expect(el('#messagesContainer').textContent).toContain('已停止生成');
+  });
+
+  it('/retry 收尾不关闭新 run 的流式状态', async () => {
+    const session = makeSession([msg('user', 'q'), msg('assistant', 'a')]);
+    state.set(KEYS.CURRENT_SESSION, session);
+    hoisted.runAgentLoop.mockImplementation(async () => {
+      beginRun('new-session');
+      state.set(KEYS.IS_STREAMING, true);
+      throw new Error('retry boom');
+    });
+    el<HTMLTextAreaElement>('#chatInput').value = '/retry';
+    await sendMessage();
+    expect(state.get(KEYS.IS_STREAMING)).toBe(true);
   });
 
   it('/retry 失败显示错误并恢复状态', async () => {

@@ -495,7 +495,38 @@ async function handleRetry(): Promise<void> {
   logInfo(`重试: 删除了 ${removedCount} 条消息，重新发送`);
 
   const db = state.get<ChatDB | null>(KEYS.DB);
+  const sessionId = currentSession.id;
   if (db) await db.saveSession(currentSession);
+
+  /**
+   * 重试同样跨越 Agent Loop：用户可能在中途切换会话。
+   * 旧会话的回调只更新捕获对象并持久化，不写入当前会话。
+   */
+  const applyRetrySessionUpdate = (updater: (session: ChatSession) => ChatSession): ChatSession => {
+    const active = state.get<ChatSession | null>(KEYS.CURRENT_SESSION);
+    const base = active?.id === sessionId ? active : currentSession;
+    const next = updater(base);
+    Object.assign(currentSession, next);
+    if (active?.id === sessionId) {
+      state.set(KEYS.CURRENT_SESSION, next);
+    } else if (db) {
+      void db.saveSession(next).catch((err) => logError('旧会话保存失败', (err as Error).message));
+    }
+    return next;
+  };
+
+  const persistRetrySession = async (): Promise<void> => {
+    const active = state.get<ChatSession | null>(KEYS.CURRENT_SESSION);
+    if (active?.id === sessionId) {
+      await saveCurrentSession();
+    } else if (db) {
+      try {
+        await db.saveSession(currentSession);
+      } catch (err) {
+        logError('旧会话保存失败', (err as Error).message);
+      }
+    }
+  };
 
   clearMessagesDOM();
   renderMessages();
@@ -516,14 +547,13 @@ async function handleRetry(): Promise<void> {
   const historyMessages = buildHistoryMessages(currentSession.messages, 30);
 
     let retryMonitor: ReturnType<typeof setInterval> | null = null;
+    let retryContent = '';
+    let retryThinkContent = '';
+    let retryIterations = 0;
+    // P1 修复：追踪当前迭代的工具记录（与 send 路径保持一致）
+    let retryIterationToolRecords: ToolCallRecord[] = [];
 
     try {
-      let retryContent = '';
-      let retryThinkContent = '';
-      let retryIterations = 0;
-      // P1 修复：追踪当前迭代的工具记录（与 send 路径保持一致）
-      let retryIterationToolRecords: ToolCallRecord[] = [];
-
       // 构建重试用的完整内容和 images（含文件内容和视频帧）
       let retryUserContent = userMsg.content || '';
       const retryImages: string[] = [...(userMsg.images || [])];
@@ -567,7 +597,7 @@ async function handleRetry(): Promise<void> {
               ...(stats?.prompt_eval_count && { prompt_eval_count: stats.prompt_eval_count }),
               ...(stats?.total_duration && { total_duration: stats.total_duration }),
             };
-            state.update(KEYS.CURRENT_SESSION, (s: ChatSession) => ({
+            applyRetrySessionUpdate((s: ChatSession) => ({
               ...s, messages: [...s.messages, prevMsg], updatedAt: Date.now()
             }));
             renderMessages();
@@ -615,8 +645,19 @@ async function handleRetry(): Promise<void> {
           retryContent = finalContent;
           // P1 修复：使用本地追踪的当前迭代工具记录，而非引擎的 allToolRecords（含所有迭代，会与中间消息重复）
           const finalToolRecords = retryIterationToolRecords.length > 0 ? retryIterationToolRecords : undefined;
+          const hasFinalStats = !!(
+            loopStats?.eval_count ||
+            loopStats?.prompt_eval_count ||
+            loopStats?.prompt_eval_cached_count ||
+            loopStats?.total_duration
+          );
           if (retryIterations > 0) {
-            if (finalContent) {
+            const hasFinalPayload =
+              !!finalContent.trim() ||
+              !!(retryThinkContent || '').trim() ||
+              !!finalToolRecords?.length ||
+              hasFinalStats;
+            if (hasFinalPayload) {
               const lastMsg: ChatMessage = {
                 role: 'assistant', content: finalContent, model: getSelectedModel(), timestamp: Date.now(),
                 ...(retryThinkContent && { think: retryThinkContent }),
@@ -626,40 +667,90 @@ async function handleRetry(): Promise<void> {
                 ...(loopStats?.prompt_eval_cached_count && { prompt_eval_cached_count: loopStats.prompt_eval_cached_count }),
                 ...(loopStats?.total_duration && { total_duration: loopStats.total_duration }),
               };
-              state.update(KEYS.CURRENT_SESSION, (s: ChatSession) => ({
+              applyRetrySessionUpdate((s: ChatSession) => ({
                 ...s, messages: [...s.messages, lastMsg], updatedAt: Date.now()
               }));
             }
           } else {
-            const assistantMsg: ChatMessage = {
-              role: 'assistant', content: finalContent || '', model: getSelectedModel(), timestamp: Date.now(),
-              ...(retryThinkContent && { think: retryThinkContent }),
-              ...(finalToolRecords?.length && { toolCalls: finalToolRecords }),
-              ...(loopStats?.eval_count && { eval_count: loopStats.eval_count }),
-              ...(loopStats?.prompt_eval_count && { prompt_eval_count: loopStats.prompt_eval_count }),
-              ...(loopStats?.prompt_eval_cached_count && { prompt_eval_cached_count: loopStats.prompt_eval_cached_count }),
-              ...(loopStats?.total_duration && { total_duration: loopStats.total_duration }),
-            };
-            state.update(KEYS.CURRENT_SESSION, (s: ChatSession) => ({
-              ...s, messages: [...s.messages, assistantMsg], updatedAt: Date.now()
-            }));
+            const hasFinalPayload =
+              !!finalContent.trim() ||
+              !!(retryThinkContent || '').trim() ||
+              !!finalToolRecords?.length ||
+              hasFinalStats;
+            if (hasFinalPayload) {
+              const assistantMsg: ChatMessage = {
+                role: 'assistant', content: finalContent || '', model: getSelectedModel(), timestamp: Date.now(),
+                ...(retryThinkContent && { think: retryThinkContent }),
+                ...(finalToolRecords?.length && { toolCalls: finalToolRecords }),
+                ...(loopStats?.eval_count && { eval_count: loopStats.eval_count }),
+                ...(loopStats?.prompt_eval_count && { prompt_eval_count: loopStats.prompt_eval_count }),
+                ...(loopStats?.prompt_eval_cached_count && { prompt_eval_cached_count: loopStats.prompt_eval_cached_count }),
+                ...(loopStats?.total_duration && { total_duration: loopStats.total_duration }),
+              };
+              applyRetrySessionUpdate((s: ChatSession) => ({
+                ...s, messages: [...s.messages, assistantMsg], updatedAt: Date.now()
+              }));
+            }
           }
           // renderMessages 统一渲染 session 数据，先清掉流式 placeholder 避免 DOM 重复
           clearMessagesDOM();
           renderMessages();
-        await saveCurrentSession();
+        await persistRetrySession();
       }
     });
   } catch (err) {
-    logError('重试失败', (err as Error).message);
-    appendSystemMessage(`❌ 重试失败: ${(err as Error).message}`);
+    if ((err as Error).name === 'AbortError') {
+      const placeholder = document.querySelector('#messagesContainer .message.assistant.loading') as HTMLElement | null;
+      if (placeholder) {
+        placeholder.classList.remove('loading');
+        placeholder.querySelector('.loading-dots')?.remove();
+        placeholder.querySelector('.loading-text')?.remove();
+        if (!retryContent) {
+          placeholder.remove();
+          resetCurrentPlaceholder();
+        } else {
+          const contentDiv = placeholder.querySelector('.msg-content');
+          if (contentDiv) {
+            contentDiv.innerHTML = safeMarkdown(retryContent) + '<p><code>[已停止]</code></p>';
+          }
+        }
+      }
+      const abortToolRecords = state.get<ToolCallRecord[] | null>('_abortToolRecords', null);
+      if (abortToolRecords) state.set('_abortToolRecords', null);
+      const hasPartialPayload = !!retryContent.trim()
+        || !!retryThinkContent.trim()
+        || !!abortToolRecords?.length;
+      if (hasPartialPayload) {
+        const partialMsg: ChatMessage = {
+          role: 'assistant',
+          content: retryContent,
+          timestamp: Date.now(),
+          ...(retryThinkContent && { think: retryThinkContent }),
+          ...(abortToolRecords?.length && { toolCalls: abortToolRecords }),
+          stopped: true,
+        };
+        applyRetrySessionUpdate((session: ChatSession) => ({
+          ...session,
+          messages: [...session.messages, partialMsg],
+          updatedAt: Date.now()
+        }));
+      }
+      appendSystemMessage('⏹ 已停止生成');
+      await persistRetrySession();
+    } else {
+      logError('重试失败', (err as Error).message);
+      appendSystemMessage(`❌ 重试失败: ${(err as Error).message}`);
+    }
   } finally {
     if (retryMonitor) clearInterval(retryMonitor as unknown as number);
     clearWorkingHint();
   }
 
-  state.set(KEYS.IS_STREAMING, false);
-  updateSendButton(false);
+  // 旧 run 的收尾不得关闭新 run 的流式状态。
+  if (!getActiveRun()) {
+    state.set(KEYS.IS_STREAMING, false);
+    updateSendButton(false);
+  }
 }
 
 async function handleUndo(): Promise<void> {

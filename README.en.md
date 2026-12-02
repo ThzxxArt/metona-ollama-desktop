@@ -120,6 +120,8 @@
 > **0.18.34** fixes persistent-read stability: same-millisecond messages use rowid insertion order, and corrupted/non-array/old session summaries degrade safely and stay capped at 10. Upgrades in place from 0.18.33.
 >
 > **0.18.35** isolates aborted old runs: late tool results no longer write caches, invalidate path caches, update write-dedup fingerprints, or run post_tool hooks, so they cannot pollute a newer run. Upgrades in place from 0.18.34.
+>
+> **0.18.36** fixes the retry pipeline: a final empty-text reply with tools/thinking/stats is kept, results go back to the original session after switching, aborts are handled as a normal stop with partial saved, and an old retry no longer clears a newer run's streaming state. Upgrades in place from 0.18.35.
 
 ## Screenshots
 
@@ -143,11 +145,11 @@ Get the latest packages from [Releases](https://github.com/ThzxxArt/metona-ollam
 
 | Platform | Artifact | Notes |
 |---|---|---|
-| Windows x64 | `Metona.Ollama.Setup.v0.18.35.exe` | NSIS; unsigned, SmartScreen may warn |
-| Linux x64 | `Metona.Ollama.v0.18.35-x86_64.AppImage` | Portable; `chmod +x` then run |
-| Linux x64 | `metona-ollama_0.18.35_amd64.deb` | Debian / Ubuntu |
-| macOS x64 | `Metona.Ollama.v0.18.35-mac-x64.zip` | Unsigned, not notarized |
-| macOS arm64 | `Metona.Ollama.v0.18.35-mac-arm64.zip` | Apple Silicon |
+| Windows x64 | `Metona.Ollama.Setup.v0.18.36.exe` | NSIS; unsigned, SmartScreen may warn |
+| Linux x64 | `Metona.Ollama.v0.18.36-x86_64.AppImage` | Portable; `chmod +x` then run |
+| Linux x64 | `metona-ollama_0.18.36_amd64.deb` | Debian / Ubuntu |
+| macOS x64 | `Metona.Ollama.v0.18.36-mac-x64.zip` | Unsigned, not notarized |
+| macOS arm64 | `Metona.Ollama.v0.18.36-mac-arm64.zip` | Apple Silicon |
 
 Each release includes `SHA256SUMS.txt`. On macOS, if Gatekeeper blocks the app:
 
@@ -311,8 +313,8 @@ Stack: Electron 45 · TypeScript 6.0 · Vite 8 · Vitest 5 · `node:sqlite` · z
 ## Release
 
 ```bash
-git tag v0.18.35
-git push origin v0.18.35
+git tag v0.18.36
+git push origin v0.18.36
 ```
 
 GitHub Actions builds Windows / Linux / macOS artifacts, writes `SHA256SUMS.txt`, and creates the release.
