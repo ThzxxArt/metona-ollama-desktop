@@ -60,11 +60,11 @@
 
 | 平台 | 文件 | SHA256 |
 |---|---|---|
-| Windows x64 | `Metona.Ollama.Setup.v0.18.36.exe` | `待 Release workflow 生成后回填` |
-| Linux x64 | `Metona.Ollama.v0.18.36-x86_64.AppImage` | `待 Release workflow 生成后回填` |
-| Linux x64 | `metona-ollama_0.18.36_amd64.deb` | `待 Release workflow 生成后回填` |
-| macOS x64 | `Metona.Ollama.v0.18.36-mac-x64.zip` | `待 Release workflow 生成后回填` |
-| macOS arm64 | `Metona.Ollama.v0.18.36-mac-arm64.zip` | `待 Release workflow 生成后回填` |
+| Windows x64 | `Metona.Ollama.Setup.v0.18.36.exe` | `c30b707e84eb3c674e972809f027eea8295d3e609e3ea721ac23e8cf40f6c931` |
+| Linux x64 | `Metona.Ollama.v0.18.36-x86_64.AppImage` | `a7ceed0690d542266ab42106991c5c84c781b735bec6d14dbaf15f40f51d8196` |
+| Linux x64 | `metona-ollama_0.18.36_amd64.deb` | `181bdc7139165dfadb509578750d91fb3a018846b89f5dab679ffd7987a7e703` |
+| macOS x64 | `Metona.Ollama.v0.18.36-mac-x64.zip` | `7f098e0628bc73d38ce233d1d44a34ccf33dc6d28609d2362e2cef09cb761fae` |
+| macOS arm64 | `Metona.Ollama.v0.18.36-mac-arm64.zip` | `aad20cdaa942c6348c2142e9c8c46f8fc77da91f1f4da4e68efff5dbff075e2d` |
 
 官方汇总见 Release 附件 `SHA256SUMS.txt`。
 
