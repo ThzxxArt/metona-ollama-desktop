@@ -134,6 +134,8 @@
 > **0.18.41** keeps the saved model selectable when it is temporarily absent from the model list instead of clearing the selection, and retains the header status race/escaping fixes. Upgrades in place from 0.18.40.
 >
 > **0.18.42** hardens async operations: retry continues after a failed pre-save, memory/MCP lists only apply the latest response, memory deletion and history delete/export failures show feedback. Upgrades in place from 0.18.41.
+>
+> **0.18.43** adds settings failure feedback: MCP load/toggle/delete/add failures show messages, tool-mode save failures still update badges, and SearXNG toggle/save failures roll back or notify. Upgrades in place from 0.18.42.
 
 ## Screenshots
 
@@ -157,11 +159,11 @@ Get the latest packages from [Releases](https://github.com/ThzxxArt/metona-ollam
 
 | Platform | Artifact | Notes |
 |---|---|---|
-| Windows x64 | `Metona.Ollama.Setup.v0.18.42.exe` | NSIS; unsigned, SmartScreen may warn |
-| Linux x64 | `Metona.Ollama.v0.18.42-x86_64.AppImage` | Portable; `chmod +x` then run |
-| Linux x64 | `metona-ollama_0.18.42_amd64.deb` | Debian / Ubuntu |
-| macOS x64 | `Metona.Ollama.v0.18.42-mac-x64.zip` | Unsigned, not notarized |
-| macOS arm64 | `Metona.Ollama.v0.18.42-mac-arm64.zip` | Apple Silicon |
+| Windows x64 | `Metona.Ollama.Setup.v0.18.43.exe` | NSIS; unsigned, SmartScreen may warn |
+| Linux x64 | `Metona.Ollama.v0.18.43-x86_64.AppImage` | Portable; `chmod +x` then run |
+| Linux x64 | `metona-ollama_0.18.43_amd64.deb` | Debian / Ubuntu |
+| macOS x64 | `Metona.Ollama.v0.18.43-mac-x64.zip` | Unsigned, not notarized |
+| macOS arm64 | `Metona.Ollama.v0.18.43-mac-arm64.zip` | Apple Silicon |
 
 Each release includes `SHA256SUMS.txt`. On macOS, if Gatekeeper blocks the app:
 
@@ -325,8 +327,8 @@ Stack: Electron 45 · TypeScript 6.0 · Vite 8 · Vitest 5 · `node:sqlite` · z
 ## Release
 
 ```bash
-git tag v0.18.42
-git push origin v0.18.42
+git tag v0.18.43
+git push origin v0.18.43
 ```
 
 GitHub Actions builds Windows / Linux / macOS artifacts, writes `SHA256SUMS.txt`, and creates the release.

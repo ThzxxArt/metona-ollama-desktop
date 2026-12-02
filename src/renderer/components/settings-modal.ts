@@ -142,54 +142,74 @@ export function initSettingsModal(): void {
   let mcpListSeq = 0;
   async function renderMCPServerList(): Promise<void> {
     const requestId = ++mcpListSeq;
-    const { getMCPServers, getMCPServerStatuses, toggleMCPServer, removeMCPServer } =
-      await import('../services/mcp-client.js');
-    const { refreshMCPTools } = await import('../services/tool-registry.js');
-    const container = document.querySelector('#mcpServerList')!;
-    const [servers, statuses] = await Promise.all([getMCPServers(), getMCPServerStatuses()]);
-    // 打开设置/切换/删除可能并发刷新，只允许最新一次结果更新列表。
-    if (requestId !== mcpListSeq) return;
+    try {
+      const { getMCPServers, getMCPServerStatuses, toggleMCPServer, removeMCPServer } =
+        await import('../services/mcp-client.js');
+      const { refreshMCPTools } = await import('../services/tool-registry.js');
+      const container = document.querySelector('#mcpServerList')!;
+      const [servers, statuses] = await Promise.all([getMCPServers(), getMCPServerStatuses()]);
+      // 打开设置/切换/删除可能并发刷新，只允许最新一次结果更新列表。
+      if (requestId !== mcpListSeq) return;
 
-    if (servers.length === 0) {
-      container.innerHTML =
-        '<p class="text-muted" style="margin:4px 0;font-size:11px;">未配置 MCP 服务器。MCP 允许连接外部工具服务。</p>';
-      return;
-    }
+      if (servers.length === 0) {
+        container.innerHTML =
+          '<p class="text-muted" style="margin:4px 0;font-size:11px;">未配置 MCP 服务器。MCP 允许连接外部工具服务。</p>';
+        return;
+      }
 
-    container.innerHTML = servers
-      .map((s) => {
-        const status = statuses.find((st) => st.name === s.name);
-        const running = status?.running || false;
-        const toolCount = status?.toolCount || 0;
-        const name = escapeHtml(s.name);
-        const command = escapeHtml(`${s.command} ${s.args.join(' ')}`);
-        return `<div style="display:flex;align-items:center;gap:8px;padding:4px 0;border-bottom:1px solid var(--border-subtle);">
+      container.innerHTML = servers
+        .map((s) => {
+          const status = statuses.find((st) => st.name === s.name);
+          const running = status?.running || false;
+          const toolCount = status?.toolCount || 0;
+          const name = escapeHtml(s.name);
+          const command = escapeHtml(`${s.command} ${s.args.join(' ')}`);
+          return `<div style="display:flex;align-items:center;gap:8px;padding:4px 0;border-bottom:1px solid var(--border-subtle);">
         <span style="width:8px;height:8px;border-radius:50%;background:${running ? 'var(--success)' : 'var(--text-muted)'};" title="${running ? '已连接' : '未连接'}"></span>
         <span style="flex:1;font-weight:500;">${name}</span>
         <span class="text-muted" style="font-size:11px;">${command}${running ? ` (${toolCount} 工具)` : ''}</span>
         <button class="btn btn-sm btn-outline mcp-toggle" data-name="${name}" style="padding:2px 8px;font-size:11px;">${s.enabled ? '禁用' : '启用'}</button>
         <button class="btn btn-sm btn-outline mcp-delete" data-name="${name}" style="padding:2px 8px;font-size:11px;color:var(--critical);">删除</button>
       </div>`;
-      })
-      .join('');
+        })
+        .join('');
 
-    container.querySelectorAll('.mcp-toggle').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const name = (btn as HTMLElement).dataset.name!;
-        await toggleMCPServer(name);
-        await refreshMCPTools();
-        await renderMCPServerList();
+      container.querySelectorAll('.mcp-toggle').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const name = (btn as HTMLElement).dataset.name!;
+          try {
+            await toggleMCPServer(name);
+            await refreshMCPTools();
+            await renderMCPServerList();
+          } catch (err) {
+            logError('切换 MCP 服务器失败', (err as Error).message);
+            showToast(`切换 MCP 服务器失败: ${(err as Error).message}`, 'error');
+          }
+        });
       });
-    });
 
-    container.querySelectorAll('.mcp-delete').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const name = (btn as HTMLElement).dataset.name!;
-        await removeMCPServer(name);
-        await refreshMCPTools();
-        await renderMCPServerList();
+      container.querySelectorAll('.mcp-delete').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const name = (btn as HTMLElement).dataset.name!;
+          try {
+            await removeMCPServer(name);
+            await refreshMCPTools();
+            await renderMCPServerList();
+          } catch (err) {
+            logError('删除 MCP 服务器失败', (err as Error).message);
+            showToast(`删除 MCP 服务器失败: ${(err as Error).message}`, 'error');
+          }
+        });
       });
-    });
+    } catch (err) {
+      if (requestId !== mcpListSeq) return;
+      const container = document.querySelector('#mcpServerList');
+      if (container) {
+        container.innerHTML =
+          '<p class="text-muted" style="margin:4px 0;font-size:11px;">加载 MCP 服务器失败，请稍后重试。</p>';
+      }
+      logError('加载 MCP 服务器失败', (err as Error).message);
+    }
   }
 
   document.querySelector('#btnAddMCPServer')!.addEventListener('click', async () => {
@@ -205,13 +225,18 @@ export function initSettingsModal(): void {
     }
 
     const args = argsStr ? argsStr.split(/\s+/) : [];
-    await addMCPServer({ name, command, args, enabled: true });
-    await refreshMCPTools();
-    (document.querySelector('#inputMCPName') as HTMLInputElement).value = '';
-    (document.querySelector('#inputMCPCommand') as HTMLInputElement).value = '';
-    (document.querySelector('#inputMCPArgs') as HTMLInputElement).value = '';
-    showToast(`MCP 服务器已添加: ${name}`, 'success');
-    await renderMCPServerList();
+    try {
+      await addMCPServer({ name, command, args, enabled: true });
+      await refreshMCPTools();
+      (document.querySelector('#inputMCPName') as HTMLInputElement).value = '';
+      (document.querySelector('#inputMCPCommand') as HTMLInputElement).value = '';
+      (document.querySelector('#inputMCPArgs') as HTMLInputElement).value = '';
+      showToast(`MCP 服务器已添加: ${name}`, 'success');
+      await renderMCPServerList();
+    } catch (err) {
+      logError('添加 MCP 服务器失败', (err as Error).message);
+      showToast(`添加 MCP 服务器失败: ${(err as Error).message}`, 'error');
+    }
   });
 
   // 设置面板打开时刷新 MCP 列表

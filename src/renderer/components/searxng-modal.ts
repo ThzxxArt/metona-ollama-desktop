@@ -5,7 +5,7 @@
 
 import { state, KEYS } from '../state/state.js';
 import type { ChatDB } from '../db/chat-db.js';
-import { logInfo, logSuccess } from '../services/log-service.js';
+import { logInfo, logSuccess, logError } from '../services/log-service.js';
 import { openModal, closeModal } from './modal.js';
 
 /** 默认 SearXNG 配置 */
@@ -155,7 +155,18 @@ export function initSearxngModal(): void {
     searxngConfig.enabled = checked;
     updateEnabledUI(checked);
     const db = state.get<ChatDB | null>(KEYS.DB);
-    if (db) await db.saveSetting('searxng_enabled', checked);
+    if (db) {
+      try {
+        await db.saveSetting('searxng_enabled', checked);
+      } catch (err) {
+        searxngConfig.enabled = !checked;
+        updateEnabledUI(!checked);
+        logError('保存 SearXNG 开关失败', (err as Error).message);
+        const { showToast } = await import('./toast.js');
+        showToast(`保存 SearXNG 开关失败: ${(err as Error).message}`, 'error');
+        return;
+      }
+    }
     logInfo('SearXNG', checked ? '已启用' : '已禁用');
   });
 
@@ -201,7 +212,16 @@ export function initSearxngModal(): void {
       (document.querySelector('#searxngAuthKey') as HTMLInputElement).placeholder = '已加密保存；留空保持不变，输入新值覆盖';
     }
     const db = state.get<ChatDB | null>(KEYS.DB);
-    if (db) await saveConfig(db);
+    if (db) {
+      try {
+        await saveConfig(db);
+      } catch (err) {
+        logError('保存 SearXNG 配置失败', (err as Error).message);
+        const { showToast } = await import('./toast.js');
+        showToast(`保存 SearXNG 配置失败: ${(err as Error).message}`, 'error');
+        return;
+      }
+    }
     updateEnabledUI(searxngConfig.enabled);
   });
 

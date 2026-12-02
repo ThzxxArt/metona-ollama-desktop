@@ -890,6 +890,40 @@ describe('settings-modal 显存/数据/工作空间/MCP', () => {
     expect(el('#mcpServerList').textContent).not.toContain('old-server');
   });
 
+  it('MCP 列表加载失败显示错误', async () => {
+    vi.useFakeTimers();
+    hoisted.getMCPServers.mockRejectedValueOnce(new Error('db down'));
+    el('#btnSettings').click();
+    await vi.advanceTimersByTimeAsync(150);
+    expect(el('#mcpServerList').textContent).toContain('加载 MCP 服务器失败');
+  });
+
+  it('MCP 切换/删除/添加失败提示且不清空输入', async () => {
+    vi.useFakeTimers();
+    hoisted.getMCPServers.mockResolvedValue([{ name: 's1', command: 'npx', args: [], enabled: true }]);
+    hoisted.getMCPServerStatuses.mockResolvedValue([]);
+    el('#btnSettings').click();
+    await vi.advanceTimersByTimeAsync(150);
+
+    hoisted.toggleMCPServer.mockRejectedValueOnce(new Error('toggle fail'));
+    (el('#mcpServerList .mcp-toggle') as HTMLElement).click();
+    await vi.advanceTimersByTimeAsync(20);
+    expect(hoisted.toast).toHaveBeenCalledWith('切换 MCP 服务器失败: toggle fail', 'error');
+
+    hoisted.removeMCPServer.mockRejectedValueOnce(new Error('delete fail'));
+    (el('#mcpServerList .mcp-delete') as HTMLElement).click();
+    await vi.advanceTimersByTimeAsync(20);
+    expect(hoisted.toast).toHaveBeenCalledWith('删除 MCP 服务器失败: delete fail', 'error');
+
+    el<HTMLInputElement>('#inputMCPName').value = 'new-mcp';
+    el<HTMLInputElement>('#inputMCPCommand').value = 'node';
+    hoisted.addMCPServer.mockRejectedValueOnce(new Error('add fail'));
+    el('#btnAddMCPServer').click();
+    await vi.advanceTimersByTimeAsync(20);
+    expect(hoisted.toast).toHaveBeenCalledWith('添加 MCP 服务器失败: add fail', 'error');
+    expect(el<HTMLInputElement>('#inputMCPName').value).toBe('new-mcp');
+  });
+
   it('添加 MCP 服务器：校验与成功清空输入', async () => {
     el('#btnAddMCPServer').click();
     await new Promise((r) => setTimeout(r, 10));
@@ -1233,6 +1267,27 @@ describe('searxng-modal', () => {
     expect(batch).toContainEqual({ key: 'fetch_mode', value: 'random' });
     expect(searxngConfig.url).toBe('https://s.example.com');
     expect(searxngConfig.auth_type).toBe('basic');
+  });
+
+  it('开关保存失败回滚 UI 并提示', async () => {
+    const toggle = el<HTMLInputElement>('#toggleSearxngEnabled');
+    hoisted.saveSetting.mockRejectedValueOnce(new Error('disk full'));
+    toggle.checked = true;
+    toggle.dispatchEvent(new Event('change'));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(searxngConfig.enabled).toBe(false);
+    expect(toggle.checked).toBe(false);
+    expect(el('#searxngBadge').textContent).toBe('⚪ 未启用');
+    expect(hoisted.toast).toHaveBeenCalledWith('保存 SearXNG 开关失败: disk full', 'error');
+  });
+
+  it('配置批量保存失败提示', async () => {
+    el<HTMLInputElement>('#searxngUrl').value = 'https://s.example.com';
+    el<HTMLInputElement>('#searxngAuthKey').value = '';
+    hoisted.saveSettingsBatch.mockRejectedValueOnce(new Error('batch fail'));
+    el('#btnSaveSearxng').click();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(hoisted.toast).toHaveBeenCalledWith('保存 SearXNG 配置失败: batch fail', 'error');
   });
 
   it('未启用/零值配置同步为空表单并支持重复初始化', async () => {

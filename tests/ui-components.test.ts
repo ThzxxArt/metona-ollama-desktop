@@ -1128,6 +1128,20 @@ describe('tools-modal', () => {
     expect(el('#toastContainer').textContent).toContain('工具执行模式：需确认');
   });
 
+  it('模式保存失败仍更新徽章并提示', async () => {
+    state.set('globalToolMode', 'auto');
+    openToolsModal();
+    const select = el<HTMLSelectElement>('#select_global_tool_mode');
+    const managedBadge = document.querySelector('#toolsGrid .tool-card[data-tool="read_file"] .tool-card-badge');
+    hoisted.saveSetting.mockRejectedValueOnce(new Error('disk full'));
+    select.value = 'confirm';
+    select.dispatchEvent(new Event('change'));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(state.get('globalToolMode')).toBe('confirm');
+    expect(managedBadge?.textContent).toBe('需确认');
+    expect(el('#toastContainer').textContent).toContain('工具执行模式已切换，但保存失败');
+  });
+
   it('关闭按钮与遮罩关闭', () => {
     openToolsModal();
     el('#btnCloseTools').click();

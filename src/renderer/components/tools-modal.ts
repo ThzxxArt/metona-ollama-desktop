@@ -12,7 +12,7 @@ import {
   type ToolMode,
 } from '../services/tool-registry.js';
 import { showToast } from './toast.js';
-import { logInfo } from '../services/log-service.js';
+import { logInfo, logError } from '../services/log-service.js';
 import type { ChatDB } from '../db/chat-db.js';
 import { openModal, closeModal } from './modal.js';
 
@@ -93,9 +93,20 @@ export function initToolsModal(): void {
         setToolMode(toolName, mode);
       }
       state.set('globalToolMode', mode);
-      if (db) await db.saveSetting('globalToolMode', mode);
+      let persisted = true;
+      if (db) {
+        try {
+          await db.saveSetting('globalToolMode', mode);
+        } catch (err) {
+          persisted = false;
+          logError('保存工具执行模式失败', (err as Error).message);
+        }
+      }
       updateAllBadges(mode);
-      showToast(`工具执行模式：${MODE_NAMES[mode]}`, 'info');
+      showToast(
+        persisted ? `工具执行模式：${MODE_NAMES[mode]}` : '工具执行模式已切换，但保存失败',
+        persisted ? 'info' : 'warning',
+      );
       logInfo(`全局工具模式切换: → ${mode}`);
     });
   }
