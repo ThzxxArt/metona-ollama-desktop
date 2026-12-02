@@ -45,11 +45,11 @@ Agent Loop 原先用名称 + 参数从 `batch` 反查调用。两个完全相同
 
 | 平台 | 文件 | SHA256 |
 |---|---|---|
-| Windows x64 | `Metona.Ollama.Setup.v0.18.33.exe` | `待 Release workflow 生成后回填` |
-| Linux x64 | `Metona.Ollama.v0.18.33-x86_64.AppImage` | `待 Release workflow 生成后回填` |
-| Linux x64 | `metona-ollama_0.18.33_amd64.deb` | `待 Release workflow 生成后回填` |
-| macOS x64 | `Metona.Ollama.v0.18.33-mac-x64.zip` | `待 Release workflow 生成后回填` |
-| macOS arm64 | `Metona.Ollama.v0.18.33-mac-arm64.zip` | `待 Release workflow 生成后回填` |
+| Windows x64 | `Metona.Ollama.Setup.v0.18.33.exe` | `c4df2eac2228054726c9de94080557c0f61f34afb95aad6285d9bf5bbafb3209` |
+| Linux x64 | `Metona.Ollama.v0.18.33-x86_64.AppImage` | `4ba3a0e7aa1b79bc103b110f8d31579574f4e3a29214741d2b1593331cdd0df7` |
+| Linux x64 | `metona-ollama_0.18.33_amd64.deb` | `3a9b6e19958ba524d1130a30162d83cbc3d2d10b9b17fdda6ea04b110063227c` |
+| macOS x64 | `Metona.Ollama.v0.18.33-mac-x64.zip` | `5178be2a39274c5155b0a03a18aacdbe57937d82949c1d26c74e133aa52e5433` |
+| macOS arm64 | `Metona.Ollama.v0.18.33-mac-arm64.zip` | `bd4fb7e20c24485624287c51af9d52a1cf612303803403f8d302649f80d7010a` |
 
 官方汇总见 Release 附件 `SHA256SUMS.txt`。
 
