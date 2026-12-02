@@ -48,11 +48,11 @@ SQLite 查询只按 `created_at` 排序。并行工具结果、快速回复可�
 
 | 平台 | 文件 | SHA256 |
 |---|---|---|
-| Windows x64 | `Metona.Ollama.Setup.v0.18.34.exe` | `待 Release workflow 生成后回填` |
-| Linux x64 | `Metona.Ollama.v0.18.34-x86_64.AppImage` | `待 Release workflow 生成后回填` |
-| Linux x64 | `metona-ollama_0.18.34_amd64.deb` | `待 Release workflow 生成后回填` |
-| macOS x64 | `Metona.Ollama.v0.18.34-mac-x64.zip` | `待 Release workflow 生成后回填` |
-| macOS arm64 | `Metona.Ollama.v0.18.34-mac-arm64.zip` | `待 Release workflow 生成后回填` |
+| Windows x64 | `Metona.Ollama.Setup.v0.18.34.exe` | `45cb5d4b37c04ec6b488b66026c09e2b6787f7bf7777aaf0c68fe333f9038512` |
+| Linux x64 | `Metona.Ollama.v0.18.34-x86_64.AppImage` | `f252df753514dd999c21cd2883084ae078f5efedffbdb83009a1ff4163eacbf5` |
+| Linux x64 | `metona-ollama_0.18.34_amd64.deb` | `bc7fe59767df292e45a8332939c2efeba2fa71959c2608f1cf7295a6824e2d47` |
+| macOS x64 | `Metona.Ollama.v0.18.34-mac-x64.zip` | `ed680930272aa6bde21e6f75ec121eed78905f4aadbe70bdfca601de8ebe4ed3` |
+| macOS arm64 | `Metona.Ollama.v0.18.34-mac-arm64.zip` | `996e9151ef679c4c844819a197533882c93926813efdaf1b5a3beff2e33918cf` |
 
 官方汇总见 Release 附件 `SHA256SUMS.txt`。
 
