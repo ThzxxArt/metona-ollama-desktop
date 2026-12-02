@@ -19,6 +19,8 @@ let historyListEl: HTMLElement;
 let historyPaginationEl: HTMLElement;
 let historyPage = 1;
 let historySearchQuery = '';
+let historyLoadSeq = 0;
+let historySessionLoadSeq = 0;
 
 export function initHistoryModal(): void {
   historyModalEl = document.querySelector('#historyModal')!;
@@ -113,14 +115,25 @@ interface HistorySummary {
 }
 
 async function loadHistory(): Promise<void> {
+  const requestId = ++historyLoadSeq;
   const db = state.get<ChatDB>(KEYS.DB);
   if (!db) return;
 
   // 摘要查询：搜索走 SQL LIKE（标题+消息内容），否则单条聚合 SQL。
   // 不再把所有会话的全部消息拉进渲染进程。
-  let summaries: HistorySummary[] = historySearchQuery
-    ? await db.searchSessions(historySearchQuery)
-    : await db.listSessionSummaries();
+  const query = historySearchQuery;
+  let summaries: HistorySummary[];
+  try {
+    summaries = query ? await db.searchSessions(query) : await db.listSessionSummaries();
+  } catch (err) {
+    if (requestId !== historyLoadSeq) return;
+    logWarn('加载历史记录失败', (err as Error).message);
+    historyListEl.innerHTML = '<div class="empty-history"><p class="text-muted">加载历史记录失败</p></div>';
+    historyPaginationEl.innerHTML = '';
+    return;
+  }
+  // 搜索/翻页/删除都可能并发触发；只允许最新一次请求更新列表。
+  if (requestId !== historyLoadSeq) return;
 
   summaries = [...summaries].sort((a, b) => b.updated_at - a.updated_at);
 
@@ -181,10 +194,21 @@ async function loadHistory(): Promise<void> {
 }
 
 async function loadHistorySession(sessionId: string): Promise<void> {
+  const requestId = ++historySessionLoadSeq;
   const db = state.get<ChatDB>(KEYS.DB);
   if (!db) return;
 
-  const session = await db.getSession(sessionId);
+  let session: ChatSession | null;
+  try {
+    session = await db.getSession(sessionId);
+  } catch (err) {
+    if (requestId === historySessionLoadSeq) {
+      logWarn('加载会话失败', (err as Error).message);
+    }
+    return;
+  }
+  // 快速连续点击时，只允许最后一次点击加载，避免慢响应覆盖新会话。
+  if (requestId !== historySessionLoadSeq) return;
   if (!session) {
     logWarn('会话不存在', sessionId);
     return;
@@ -211,6 +235,7 @@ async function loadHistorySession(sessionId: string): Promise<void> {
 export function openHistoryModal(): void {
   historyPage = 1;
   historySearchQuery = '';
+  historySessionLoadSeq++;
   (document.querySelector('#historySearchInput') as HTMLInputElement).value = '';
   (document.querySelector('#historySearchClear') as HTMLElement).style.display = 'none';
   loadHistory();
@@ -219,5 +244,6 @@ export function openHistoryModal(): void {
 }
 
 export function closeHistoryModal(): void {
+  historySessionLoadSeq++;
   closeModal(historyModalEl);
 }

@@ -794,11 +794,14 @@ async function handleUndo(): Promise<void> {
     }
   }
 
-  clearMessagesDOM();
-  renderMessages();
-  showToast('已撤销上一轮对话', 'success');
+  // 保存会话期间用户可能已切换；此时只更新旧会话，不重建当前会话的 DOM。
+  const isActiveSession = state.get<ChatSession | null>(KEYS.CURRENT_SESSION)?.id === currentSession.id;
+  if (isActiveSession) {
+    clearMessagesDOM();
+    renderMessages();
+    showToast('已撤销上一轮对话', 'success');
+  }
 }
-
 async function handleCompress(): Promise<void> {
   const currentSession = state.get<ChatSession | null>(KEYS.CURRENT_SESSION);
   if (!currentSession || currentSession.messages.length < 6) {

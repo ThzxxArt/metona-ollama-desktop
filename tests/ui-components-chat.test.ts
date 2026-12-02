@@ -1910,6 +1910,44 @@ describe('input-area 命令', () => {
     expect(hoisted.logError).toHaveBeenCalled();
   });
 
+  it('/undo 旧会话保存完成不清除新会话流式 DOM', async () => {
+    const oldSession = makeSession([msg('user', 'q'), msg('assistant', 'a')], { id: 'undo-old' });
+    state.set(KEYS.CURRENT_SESSION, oldSession);
+    let releaseSave: (() => void) | null = null;
+    hoisted.saveSession.mockImplementationOnce(
+      () =>
+        new Promise<{ success: boolean }>((resolve) => {
+          releaseSave = () => resolve({ success: true });
+        }),
+    );
+
+    el<HTMLTextAreaElement>('#chatInput').value = '/undo';
+    const undoPending = sendMessage();
+    await new Promise((r) => setTimeout(r, 20));
+
+    state.set(KEYS.CURRENT_SESSION, makeSession([], { id: 'undo-new' }));
+    let releaseRun: (() => void) | null = null;
+    hoisted.runAgentLoop.mockImplementation(
+      async (_c: string, _i: string[], _h: unknown, cb: Record<string, (...args: never[]) => unknown>) => {
+        cb.onContent('streaming-undo' as never);
+        await new Promise<void>((resolve) => {
+          releaseRun = resolve;
+        });
+      },
+    );
+    el<HTMLTextAreaElement>('#chatInput').value = 'hello';
+    const sendPending = sendMessage();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(el('#messagesContainer').textContent).toContain('streaming-undo');
+
+    releaseSave?.();
+    await undoPending;
+    expect(el('#messagesContainer').textContent).toContain('streaming-undo');
+
+    releaseRun?.();
+    await sendPending;
+  });
+
   it('/compress 参数校验、成功摘要、空摘要与异常', async () => {
     state.set(KEYS.CURRENT_SESSION, makeSession([msg('user', 'q')]));
     el<HTMLTextAreaElement>('#chatInput').value = '/compress';
@@ -2212,6 +2250,86 @@ describe('history-modal', () => {
     expect(input.value).toBe('');
     expect(el('#historySearchClear').style.display).toBe('none');
     expect(hoisted.listSessionSummaries).toHaveBeenCalled();
+  });
+
+  it('快速切换搜索时旧结果不覆盖新结果', async () => {
+    hoisted.listSessionSummaries.mockResolvedValue([]);
+    openHistoryModal();
+    await new Promise((r) => setTimeout(r, 20));
+
+    let resolveOld: ((v: unknown[]) => void) | null = null;
+    let resolveNew: ((v: unknown[]) => void) | null = null;
+    hoisted.searchSessions.mockImplementation(
+      (query: string) =>
+        new Promise((resolve) => {
+          if (query === 'old') resolveOld = resolve;
+          else resolveNew = resolve;
+        }),
+    );
+
+    const input = el<HTMLInputElement>('#historySearchInput');
+    input.value = 'old';
+    input.dispatchEvent(new Event('input'));
+    await new Promise((r) => setTimeout(r, 300));
+    input.value = 'new';
+    input.dispatchEvent(new Event('input'));
+    await new Promise((r) => setTimeout(r, 300));
+
+    resolveNew!([summaries[1]]);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(el('#historyList').textContent).toContain('会话2');
+    expect(el('#historyList').textContent).not.toContain('会话 <1>');
+
+    resolveOld!([summaries[0]]);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(el('#historyList').textContent).toContain('会话2');
+    expect(el('#historyList').textContent).not.toContain('会话 <1>');
+  });
+
+  it('快速点击多个会话时只加载最后一次', async () => {
+    hoisted.listSessionSummaries.mockResolvedValue(summaries);
+    const first = makeSession([msg('user', 'first')], { id: 's1', title: '一' });
+    const second = makeSession([msg('user', 'second')], { id: 's2', title: '二' });
+    const pending = new Map<string, (v: ChatSession) => void>();
+    hoisted.getSession.mockImplementation(
+      (id: string) =>
+        new Promise((resolve) => {
+          pending.set(id, resolve);
+        }),
+    );
+
+    openHistoryModal();
+    await new Promise((r) => setTimeout(r, 20));
+    (document.querySelector('#historyList .history-item[data-id="s1"] .history-info') as HTMLElement).click();
+    (document.querySelector('#historyList .history-item[data-id="s2"] .history-info') as HTMLElement).click();
+
+    pending.get('s2')!(second);
+    await new Promise((r) => setTimeout(r, 20));
+    pending.get('s1')!(first);
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(state.get<ChatSession>(KEYS.CURRENT_SESSION)?.id).toBe('s2');
+  });
+
+  it('列表加载失败显示错误而非未处理异常', async () => {
+    hoisted.listSessionSummaries.mockRejectedValueOnce(new Error('db down'));
+    openHistoryModal();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(el('#historyList').textContent).toContain('加载历史记录失败');
+    expect(hoisted.logWarn).toHaveBeenCalled();
+  });
+
+  it('会话加载失败记录警告且不切换', async () => {
+    const current = makeSession([], { id: 'current-session' });
+    state.set(KEYS.CURRENT_SESSION, current);
+    hoisted.listSessionSummaries.mockResolvedValue(summaries);
+    hoisted.getSession.mockRejectedValueOnce(new Error('read fail'));
+    openHistoryModal();
+    await new Promise((r) => setTimeout(r, 20));
+    (document.querySelector('#historyList .history-item[data-id="s1"] .history-info') as HTMLElement).click();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(hoisted.logWarn).toHaveBeenCalledWith('加载会话失败', 'read fail');
+    expect(state.get<ChatSession>(KEYS.CURRENT_SESSION)?.id).toBe('current-session');
   });
 
   it('点击条目加载会话并切到历史只读视图', async () => {

@@ -124,6 +124,8 @@
 > **0.18.36** fixes the retry pipeline: a final empty-text reply with tools/thinking/stats is kept, results go back to the original session after switching, aborts are handled as a normal stop with partial saved, and an old retry no longer clears a newer run's streaming state. Upgrades in place from 0.18.35.
 >
 > **0.18.37** fixes manual compression and undo: sends to the same session are blocked while compressing, an old session's compression no longer rebuilds the new session's DOM, and save failures no longer abort the in-memory compression/undo. Upgrades in place from 0.18.36.
+>
+> **0.18.38** fixes history and undo races: search/pagination only apply the latest response, rapid session clicks load only the last one, load failures show a clear message, and undo no longer rebuilds a newly active session's DOM after a save. Upgrades in place from 0.18.37.
 
 ## Screenshots
 
@@ -147,11 +149,11 @@ Get the latest packages from [Releases](https://github.com/ThzxxArt/metona-ollam
 
 | Platform | Artifact | Notes |
 |---|---|---|
-| Windows x64 | `Metona.Ollama.Setup.v0.18.37.exe` | NSIS; unsigned, SmartScreen may warn |
-| Linux x64 | `Metona.Ollama.v0.18.37-x86_64.AppImage` | Portable; `chmod +x` then run |
-| Linux x64 | `metona-ollama_0.18.37_amd64.deb` | Debian / Ubuntu |
-| macOS x64 | `Metona.Ollama.v0.18.37-mac-x64.zip` | Unsigned, not notarized |
-| macOS arm64 | `Metona.Ollama.v0.18.37-mac-arm64.zip` | Apple Silicon |
+| Windows x64 | `Metona.Ollama.Setup.v0.18.38.exe` | NSIS; unsigned, SmartScreen may warn |
+| Linux x64 | `Metona.Ollama.v0.18.38-x86_64.AppImage` | Portable; `chmod +x` then run |
+| Linux x64 | `metona-ollama_0.18.38_amd64.deb` | Debian / Ubuntu |
+| macOS x64 | `Metona.Ollama.v0.18.38-mac-x64.zip` | Unsigned, not notarized |
+| macOS arm64 | `Metona.Ollama.v0.18.38-mac-arm64.zip` | Apple Silicon |
 
 Each release includes `SHA256SUMS.txt`. On macOS, if Gatekeeper blocks the app:
 
@@ -315,8 +317,8 @@ Stack: Electron 45 · TypeScript 6.0 · Vite 8 · Vitest 5 · `node:sqlite` · z
 ## Release
 
 ```bash
-git tag v0.18.37
-git push origin v0.18.37
+git tag v0.18.38
+git push origin v0.18.38
 ```
 
 GitHub Actions builds Windows / Linux / macOS artifacts, writes `SHA256SUMS.txt`, and creates the release.
