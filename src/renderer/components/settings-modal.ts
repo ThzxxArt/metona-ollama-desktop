@@ -250,12 +250,20 @@ export function initSettingsModal(): void {
       showToast('Ollama API 未连接', 'warning');
       return;
     }
-    const connection =
-      state.get<{
-        provider?: 'ollama' | 'openai' | 'anthropic';
-        mode: 'local' | 'remote';
-        remoteKind: 'cloud' | 'self-hosted';
-      } | null>('connection', null) ?? (await window.metonaDesktop?.ollama?.getConfig());
+    let connection = state.get<{
+      provider?: 'ollama' | 'openai' | 'anthropic';
+      mode: 'local' | 'remote';
+      remoteKind: 'cloud' | 'self-hosted';
+    } | null>('connection', null);
+    if (!connection) {
+      try {
+        connection = (await window.metonaDesktop?.ollama?.getConfig()) ?? null;
+      } catch (err) {
+        logError('读取连接配置失败', (err as Error).message);
+        showToast(`读取连接配置失败: ${(err as Error).message}`, 'error');
+        return;
+      }
+    }
     if (connection?.provider && connection.provider !== 'ollama') {
       showToast('第三方 LLM 提供商不支持本地显存卸载', 'warning');
       return;
@@ -294,7 +302,13 @@ export function initSettingsModal(): void {
     }
     if (await showConfirm('确定清空所有历史记录？此操作不可恢复！', '清空历史')) {
       logWarn('清空所有历史记录');
-      await db.clearAll();
+      try {
+        await db.clearAll();
+      } catch (err) {
+        logError('清空历史记录失败', (err as Error).message);
+        showToast(`清空历史记录失败: ${(err as Error).message}`, 'error');
+        return;
+      }
       (document.querySelector('#btnNewChat') as HTMLElement).click();
       showToast('已清空所有历史记录', 'success');
       logSuccess('历史记录已清空');
@@ -350,21 +364,30 @@ export function initSettingsModal(): void {
       if (!newDir) return;
       const bridge = window.metonaDesktop;
       if (!bridge?.isDesktop) return;
-      const result = await bridge.workspace.setDir(newDir);
-      if (result.success) {
-        showToast('工作空间目录已更新', 'success');
-        logSetting('工作空间目录', result.dir!);
-        // ── 通知工作空间面板刷新目录 ──
-        window.dispatchEvent(new CustomEvent('workspaceDirChanged', { detail: { dir: result.dir } }));
-        // ── 初始化新工作空间的 MEMORY.md ──
-        import('../services/memory-service.js').then(({ initMemoryFile }) => {
-          initMemoryFile().catch(() => {});
-        });
-      } else {
+      try {
+        const result = await bridge.workspace.setDir(newDir);
+        if (result.success) {
+          showToast('工作空间目录已更新', 'success');
+          logSetting('工作空间目录', result.dir!);
+          // ── 通知工作空间面板刷新目录 ──
+          window.dispatchEvent(new CustomEvent('workspaceDirChanged', { detail: { dir: result.dir } }));
+          // ── 初始化新工作空间的 MEMORY.md ──
+          import('../services/memory-service.js').then(({ initMemoryFile }) => {
+            initMemoryFile().catch(() => {});
+          });
+          return;
+        }
         showToast(`设置失败: ${result.error!}`, 'error');
-        // 恢复原值
+      } catch (err) {
+        logError('设置工作空间目录失败', (err as Error).message);
+        showToast(`设置失败: ${(err as Error).message}`, 'error');
+      }
+      // 失败时恢复原值；读取也失败则保留用户输入便于重试。
+      try {
         const info = await bridge.workspace.getDir();
         inputWorkspaceDir.value = info.dir;
+      } catch {
+        /* ignore */
       }
     });
   }

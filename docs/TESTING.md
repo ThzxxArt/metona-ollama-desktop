@@ -43,6 +43,7 @@
 | 回归 | 重试预保存、记忆/MCP 列表竞态与操作失败降级                                                                               | `tests/ui-components-chat.test.ts`、`tests/ui-components-panels.test.ts` |
 | 回归 | 设置面板 MCP/工具模式/SearXNG 保存失败反馈                                                                                 | `tests/ui-components.test.ts`、`tests/ui-components-panels.test.ts` |
 | 回归 | 设置面板异步失败统一提示与回滚                                                                                             | `tests/ui-components.test.ts`、`tests/ui-components-panels.test.ts` |
+| 回归 | 并发模型列表、清空历史、连接配置、工作空间与 SearXNG 打开失败                                                               | `tests/ui-components.test.ts`、`tests/ui-components-panels.test.ts` |
 | E2E  | Playwright Electron：设置、连接、工具面板                                                                               | `tests/e2e/*.spec.ts`                                     |
 
 ## 2. 常用命令
@@ -68,10 +69,10 @@ xvfb-run -a npm run test:e2e
 
 - 测试文件：94
 - E2E 文件：2（`tests/e2e/app.spec.ts` 与 `tests/e2e/layout.spec.ts`）
-- 通过：2099（2 skipped，均为平台条件跳过）
+- 通过：2103（2 skipped，均为平台条件跳过）
 - 跳过：2
-- 单元覆盖率（全仓 `src/**/*.ts`）：statements 94.26% / branches 85.39% / functions 95.00% / lines 95.56%
-- E2E 合并后覆盖率：statements 97.81% / branches 86.56% / functions 95.65% / lines 98.14%
+- 单元覆盖率（全仓 `src/**/*.ts`）：statements 94.23% / branches 85.35% / functions 95.00% / lines 95.57%
+- E2E 合并后覆盖率：statements 97.81% / branches 86.57% / functions 95.65% / lines 98.15%
 
 ## 4. 覆盖率门槛
 

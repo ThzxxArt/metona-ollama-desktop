@@ -656,6 +656,43 @@ describe('model-bar', () => {
     expect(showModel).toHaveBeenCalledTimes(10);
   });
 
+  it('并发 loadModels 只应用最新列表', async () => {
+    state.set('_defaultModel', '');
+    let resolveFirst!: (v: unknown) => void;
+    let resolveSecond!: (v: unknown) => void;
+    const listModels = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveFirst = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveSecond = resolve;
+          }),
+      );
+    state.set(
+      KEYS.API,
+      makeApi({
+        listModels,
+        showModel: vi.fn(async () => ({ capabilities: ['completion'], model_info: {} })),
+      }) as never,
+    );
+
+    const first = loadModels();
+    const second = loadModels();
+    resolveSecond({ models: [{ name: 'new-list-model', size: 1 }] });
+    await second;
+    expect(Array.from(el<HTMLSelectElement>('#modelSelect').options).map((o) => o.value)).toEqual(['new-list-model']);
+
+    resolveFirst({ models: [{ name: 'old-list-model', size: 1 }] });
+    await first;
+    expect(Array.from(el<HTMLSelectElement>('#modelSelect').options).map((o) => o.value)).toEqual(['new-list-model']);
+  });
+
   it('loadModels 空列表与加载失败显示占位', async () => {
     state.set(KEYS.API, makeApi({ listModels: vi.fn(async () => ({ models: [] })) }) as never);
     await loadModels();

@@ -134,9 +134,17 @@ export function initSearxngModal(): void {
 
   // ── 打开模态框 ──
   document.querySelector('#btnSearxng')!.addEventListener('click', async () => {
-    // 重新加载配置（可能在别处被修改）
+    // 重新加载配置（可能在别处被修改）；读取失败仍打开面板，避免用户被卡住。
     const db = state.get<ChatDB | null>(KEYS.DB);
-    if (db) await loadSearxngConfig(db);
+    if (db) {
+      try {
+        await loadSearxngConfig(db);
+      } catch (err) {
+        logError('加载 SearXNG 配置失败', (err as Error).message);
+        const { showToast } = await import('./toast.js');
+        showToast(`加载 SearXNG 配置失败: ${(err as Error).message}`, 'error');
+      }
+    }
     syncFormFromConfig();
     openModal(modalEl);
   });

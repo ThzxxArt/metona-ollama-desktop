@@ -742,6 +742,16 @@ describe('settings-modal 显存/数据/工作空间/MCP', () => {
     expect(hoisted.toast).toHaveBeenCalledWith('释放失败: network', 'error');
   });
 
+  it('释放显存读取连接配置失败提示', async () => {
+    state.set(KEYS.API, { unloadModels: hoisted.unloadModels });
+    state.set('connection', null);
+    hoisted.getConfig.mockRejectedValueOnce(new Error('config fail'));
+    el('#btnReleaseVRAM').click();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(hoisted.toast).toHaveBeenCalledWith('读取连接配置失败: config fail', 'error');
+    expect(hoisted.unloadModels).not.toHaveBeenCalled();
+  });
+
   it('清空历史：无 DB、取消、确认', async () => {
     state.set(KEYS.DB, null);
     el('#btnClearAllHistory').click();
@@ -761,6 +771,18 @@ describe('settings-modal 显存/数据/工作空间/MCP', () => {
     expect(hoisted.clearAll).toHaveBeenCalled();
     expect(newChatSpy).toHaveBeenCalled();
     expect(hoisted.toast).toHaveBeenCalledWith('已清空所有历史记录', 'success');
+    el('#btnNewChat').removeEventListener('click', newChatSpy);
+  });
+
+  it('清空历史失败提示且不新建会话', async () => {
+    state.set(KEYS.DB, { clearAll: hoisted.clearAll } as never);
+    hoisted.clearAll.mockRejectedValueOnce(new Error('db locked'));
+    const newChatSpy = vi.fn();
+    el('#btnNewChat').addEventListener('click', newChatSpy);
+    el('#btnClearAllHistory').click();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(hoisted.toast).toHaveBeenCalledWith('清空历史记录失败: db locked', 'error');
+    expect(newChatSpy).not.toHaveBeenCalled();
     el('#btnNewChat').removeEventListener('click', newChatSpy);
   });
 
@@ -815,6 +837,14 @@ describe('settings-modal 显存/数据/工作空间/MCP', () => {
     input.dispatchEvent(new Event('blur'));
     await new Promise((r) => setTimeout(r, 10));
     expect(hoisted.toast).toHaveBeenCalledWith('设置失败: denied', 'error');
+    expect(input.value).toBe('/tmp/original');
+
+    hoisted.setWorkspaceDir.mockRejectedValueOnce(new Error('crash'));
+    hoisted.getWorkspaceDir.mockResolvedValueOnce({ dir: '/tmp/original', defaultDir: '/tmp/original' });
+    input.value = '/tmp/crash';
+    input.dispatchEvent(new Event('blur'));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(hoisted.toast).toHaveBeenCalledWith('设置失败: crash', 'error');
     expect(input.value).toBe('/tmp/original');
 
     hoisted.setWorkspaceDir.mockClear();
@@ -1157,6 +1187,14 @@ describe('searxng-modal', () => {
     expect(el('#searxngBadge').textContent).toBe('🟢 已启用');
     expect(el('#searxngIconDot').className).toContain('enabled');
     expect(el<HTMLInputElement>('#toggleSearxngEnabled').checked).toBe(true);
+  });
+
+  it('打开时配置读取失败仍显示面板并提示', async () => {
+    hoisted.getSetting.mockRejectedValueOnce(new Error('db down'));
+    el('#btnSearxng').click();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(el('#searxngModal').style.display).toBe('');
+    expect(hoisted.toast).toHaveBeenCalledWith('加载 SearXNG 配置失败: db down', 'error');
   });
 
   it('打开同步表单、关闭按钮/遮罩/外部关闭', async () => {

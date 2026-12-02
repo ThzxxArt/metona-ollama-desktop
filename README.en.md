@@ -137,7 +137,7 @@
 >
 > **0.18.43** adds settings failure feedback: MCP load/toggle/delete/add failures show messages, tool-mode save failures still update badges, and SearXNG toggle/save failures roll back or notify. Upgrades in place from 0.18.42.
 >
-> **0.18.44** completes settings failure feedback: MCP operations, tool-mode saving, and SearXNG toggle/save errors are surfaced without leaving stale UI. Upgrades in place from 0.18.43.
+> **0.18.44** hardens settings/model async paths: concurrent `loadModels` only applies the latest list, and clear-history, connection-config read, workspace switch, and SearXNG-open failures notify or recover. Upgrades in place from 0.18.43.
 
 ## Screenshots
 

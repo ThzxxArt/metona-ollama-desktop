@@ -171,7 +171,7 @@ npm test
 npm run test:coverage
 ```
 
-当前基线：94 个单测文件 + 2 个 E2E 文件，2099 通过，2 跳过；全仓单测覆盖率 statements 94.26% / branches 85.39% / functions 95.00% / lines 95.56%，E2E 合并后 97.81% / 86.56% / 95.65% / 98.14%。
+当前基线：94 个单测文件 + 2 个 E2E 文件，2103 通过，2 跳过；全仓单测覆盖率 statements 94.23% / branches 85.35% / functions 95.00% / lines 95.57%，E2E 合并后 97.81% / 86.57% / 95.65% / 98.15%。
 
 E2E：
 

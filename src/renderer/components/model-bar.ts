@@ -19,6 +19,8 @@ let thinkWrap: HTMLElement;
 let btnAttachImg: HTMLButtonElement;
 let btnAttachVideo: HTMLButtonElement;
 
+let loadModelsSeq = 0;
+
 const modelCapabilityCache = new Map<string, ModelCaps>();
 
 export function initModelBar(): void {
@@ -62,9 +64,11 @@ export function initModelBar(): void {
 export async function loadModels(): Promise<void> {
   const api = state.get<OllamaAPI>(KEYS.API);
   if (!api) return;
+  const requestId = ++loadModelsSeq;
 
   try {
     const data = await api.listModels();
+    if (requestId !== loadModelsSeq) return;
     modelSelectEl.innerHTML = '';
 
     if (!data.models || data.models.length === 0) {
@@ -119,8 +123,10 @@ export async function loadModels(): Promise<void> {
       await checkModelCapability(modelSelectEl.value);
     }
 
-    await filterEmbedModels(data.models);
+    if (requestId !== loadModelsSeq) return;
+    await filterEmbedModels(data.models, requestId);
   } catch (err) {
+    if (requestId !== loadModelsSeq) return;
     logError('加载模型列表失败', (err as Error).message);
     modelSelectEl.innerHTML = '<option value="">加载失败 - 检查连接</option>';
     badgeThinkEl.style.display = 'none';
@@ -148,17 +154,20 @@ function updateOptionIcons(): void {
   }
 }
 
-async function filterEmbedModels(models: Array<{ name: string }>): Promise<void> {
+async function filterEmbedModels(models: Array<{ name: string }>, requestId: number): Promise<void> {
   const api = state.get<OllamaAPI>(KEYS.API);
   if (!api) return;
 
+  const isCurrent = (): boolean => requestId === loadModelsSeq;
   const removeNonCompletion = (name: string): void => {
+    if (!isCurrent()) return;
     const opt = modelSelectEl.querySelector(`option[value="${CSS.escape(name)}"]`);
     if (opt) opt.remove();
     logDebug(`模型 ${name} 不是 completion 模型，已移除`);
   };
 
   const probeOne = async (name: string): Promise<void> => {
+    if (!isCurrent()) return;
     const cached = modelCapabilityCache.get(name);
     if (cached) {
       if (!cached.completion) removeNonCompletion(name);
@@ -196,12 +205,14 @@ async function filterEmbedModels(models: Array<{ name: string }>): Promise<void>
   let cursor = 0;
   const workers = Array.from({ length: Math.min(CONCURRENCY, models.length) }, async () => {
     while (true) {
+      if (!isCurrent()) return;
       const index = cursor++;
       if (index >= models.length) return;
       await probeOne(models[index].name);
     }
   });
   await Promise.all(workers);
+  if (!isCurrent()) return;
 
   updateOptionIcons();
 
