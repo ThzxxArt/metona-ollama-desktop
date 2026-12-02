@@ -128,7 +128,7 @@ vi.mock('../src/renderer/services/agent/trace.js', () => ({
 import { state, KEYS } from '../src/renderer/state/state.js';
 import { runAgentLoop, type AgentCallbacks } from '../src/renderer/services/agent-engine.js';
 import { setWorkspaceDirPath } from '../src/renderer/services/workspace-state.js';
-import { setToolCache, getToolCacheKey } from '../src/renderer/services/agent/tool-planning.js';
+import { setToolCache, getToolCache, getToolCacheKey } from '../src/renderer/services/agent/tool-planning.js';
 import { registerHook, unregisterHook } from '../src/renderer/services/hooks.js';
 import type { OllamaMessage, ToolCall } from '../src/renderer/types.js';
 
@@ -964,6 +964,36 @@ describe('runAgentLoop 补充分支', () => {
     expect(hoisted.executeTool).toHaveBeenCalledTimes(1);
     expect(state.get<Record<string, unknown>>('_abortToolRecords')).toBeDefined();
     expect(callbacks.onDone).toHaveBeenCalledWith('（已中止）', expect.anything(), expect.anything());
+  });
+
+  it('中止后的只读工具结果不写入缓存', async () => {
+    const cacheKey = getToolCacheKey('read_file', { path: 'aborted.txt' });
+    hoisted.executeTool.mockImplementation(async () => {
+      state.get<AbortController>(KEYS.ABORT_CONTROLLER).abort();
+      return { success: true, content: 'late result' };
+    });
+    const chatStream = vi.fn(async (_params: any, onChunk: any) => {
+      onChunk(toolChunk('read_file', { path: 'aborted.txt' }));
+    });
+    state.set(KEYS.API, makeApi(chatStream));
+    await runAgentLoop('abort-read', [], [], makeCallbacks());
+    expect(getToolCache(cacheKey)).toBeUndefined();
+  });
+
+  it('中止后的写工具不清理新 run 的路径缓存', async () => {
+    const staleKey = getToolCacheKey('read_file', { path: 'keep.txt' });
+    hoisted.executeTool.mockImplementation(async () => {
+      state.get<AbortController>(KEYS.ABORT_CONTROLLER).abort();
+      return { success: true };
+    });
+    const chatStream = vi.fn(async (_params: any, onChunk: any) => {
+      // INIT 会清空缓存，因此在本轮开始后再注入待保护的缓存。
+      setToolCache(staleKey, { result: { success: true, content: 'keep' }, timestamp: Date.now() });
+      onChunk(toolChunk('write_file', { path: 'keep.txt', content: 'x' }));
+    });
+    state.set(KEYS.API, makeApi(chatStream));
+    await runAgentLoop('abort-write', [], [], makeCallbacks());
+    expect(getToolCache(staleKey)).toBeDefined();
   });
 
   it('写工具成功但无桌面审计桥时不崩溃', async () => {

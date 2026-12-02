@@ -369,7 +369,11 @@ async function handleExecuting(
       if (result.success) {
         logToolResult(call.function.name, true);
         // 记录 write_file 成功路径及内容指纹，供 FileWriteDedup Hook 做内容级去重
-        if (call.function.name === 'write_file' && call.function.arguments?.path) {
+        if (
+          !isAborted(ctx.runId) &&
+          call.function.name === 'write_file' &&
+          call.function.arguments?.path
+        ) {
           addWrittenFile(String(call.function.arguments.path), String(call.function.arguments.content || ''));
         }
         return [{
@@ -453,9 +457,13 @@ async function handleExecuting(
     for (const [record, cacheKey, call] of results) {
       ctx.allToolRecords.push(record);
 
-      // 工作区写操作后清理路径相关缓存，避免后续 read_file/list/search/diff 命中旧内容。
+      // 工作区写操作后清理路径相关缓存；旧 run 不得清理新 run 的缓存。
       // 失败也可能留下部分写入，因此除 cancelled 外都失效。
-      if (record.status !== 'cancelled' && affectsWorkspace(record.name, record.arguments)) {
+      if (
+        !isAborted(ctx.runId) &&
+        record.status !== 'cancelled' &&
+        affectsWorkspace(record.name, record.arguments)
+      ) {
         const removed = invalidatePathCaches();
         if (removed > 0) {
           logInfo(`工具缓存失效: ${record.name} 修改工作区，清理 ${removed} 条路径缓存`);
@@ -489,7 +497,9 @@ async function handleExecuting(
       // 原逻辑：memory/session/spawn_task 后注入额外 user 消息
       // 问题：每轮最多多4条合成 user 消息，污染上下文
       // 方案：在行为文件核心规则中增加"工具返回数据是事实来源"通用规则
-      if (cacheKey) setToolCache(cacheKey, { result: record.result!, timestamp: Date.now() });
+      if (cacheKey && !isAborted(ctx.runId)) {
+        setToolCache(cacheKey, { result: record.result!, timestamp: Date.now() });
+      }
       // 记录度量
       recordToolCall(record.name, record.status, record.durationMs ?? 0, ctx.runId);
       // 工具审计日志：写类工具异步写入审计表，不阻塞主流程
@@ -518,7 +528,9 @@ async function handleExecuting(
         }
       }
       // ── post_tool Hook ──
-      executeHooks('post_tool', ctx, { toolName: record.name, toolArgs: record.arguments, toolResult: record.result! }).catch(err => logWarn('post_tool hook 异常', String(err)));
+      if (!isAborted(ctx.runId)) {
+        executeHooks('post_tool', ctx, { toolName: record.name, toolArgs: record.arguments, toolResult: record.result! }).catch(err => logWarn('post_tool hook 异常', String(err)));
+      }
       // 使用执行时的原始 call 对象，避免同名同参数并发调用互相错配。
       if (record.status === 'success') {
         callbacks.onToolCallResult(record.name, record.result!, call);

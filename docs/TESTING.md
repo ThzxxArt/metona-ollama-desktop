@@ -1,4 +1,4 @@
-# 测试指南（0.18.34）
+# 测试指南（0.18.35）
 
 ## 1. 分层
 
@@ -33,6 +33,7 @@
 | 回归 | 工具结果归档/截断信封边界与幂等                                                                                           | `tests/agent-safety.test.ts`、`tests/tool-result-envelope.test.ts`、`tests/agent-states.test.ts` |
 | 回归 | 同轮并发工具回调与工作空间卡片关联                                                                                        | `tests/agent-engine-flow.test.ts`、`tests/ui-components-workspace.test.ts` |
 | 回归 | SQLite 同时间戳顺序、会话摘要损坏读取                                                                                     | `tests/db-sqlite.test.ts`、`tests/context-modules.test.ts` |
+| 回归 | 中止后的跨 run 缓存/Hook 隔离                                                                                             | `tests/agent-engine-flow.test.ts`                         |
 | E2E  | Playwright Electron：设置、连接、工具面板                                                                               | `tests/e2e/*.spec.ts`                                     |
 
 ## 2. 常用命令
@@ -58,9 +59,9 @@ xvfb-run -a npm run test:e2e
 
 - 测试文件：94
 - E2E 文件：2（`tests/e2e/app.spec.ts` 与 `tests/e2e/layout.spec.ts`）
-- 通过：2065（2 skipped，均为平台条件跳过）
+- 通过：2067（2 skipped，均为平台条件跳过）
 - 跳过：2
-- 单元覆盖率（全仓 `src/**/*.ts`）：statements 94.26% / branches 85.43% / functions 94.75% / lines 95.51%
+- 单元覆盖率（全仓 `src/**/*.ts`）：statements 94.27% / branches 85.44% / functions 94.75% / lines 95.51%
 - E2E 合并后覆盖率：statements 97.81% / branches 86.56% / functions 95.40% / lines 98.11%
 
 ## 4. 覆盖率门槛
