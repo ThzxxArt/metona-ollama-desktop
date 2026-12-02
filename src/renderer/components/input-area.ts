@@ -501,7 +501,13 @@ async function handleRetry(): Promise<void> {
   const sessionId = currentSession.id;
   const isRetrySessionActive = (): boolean =>
     state.get<ChatSession | null>(KEYS.CURRENT_SESSION)?.id === sessionId;
-  if (db) await db.saveSession(currentSession);
+  if (db) {
+    try {
+      await db.saveSession(currentSession);
+    } catch (err) {
+      logError('重试前保存会话失败', (err as Error).message);
+    }
+  }
 
   /**
    * 重试同样跨越 Agent Loop：用户可能在中途切换会话。

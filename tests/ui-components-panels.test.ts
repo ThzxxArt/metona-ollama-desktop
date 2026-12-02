@@ -856,6 +856,40 @@ describe('settings-modal 显存/数据/工作空间/MCP', () => {
     expect(el('#mcpServerList').textContent).toContain('未配置 MCP 服务器');
   });
 
+  it('MCP 列表旧响应不覆盖新列表', async () => {
+    vi.useFakeTimers();
+    let resolveOld!: (v: unknown[]) => void;
+    let resolveNew!: (v: unknown[]) => void;
+    hoisted.getMCPServers
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveOld = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveNew = resolve;
+          }),
+      );
+    hoisted.getMCPServerStatuses.mockResolvedValue([]);
+
+    el('#btnSettings').click();
+    await vi.advanceTimersByTimeAsync(150);
+    el('#btnSettings').click();
+    await vi.advanceTimersByTimeAsync(150);
+
+    resolveNew([{ name: 'new-server', command: 'npx', args: [], enabled: true }]);
+    await vi.advanceTimersByTimeAsync(20);
+    expect(el('#mcpServerList').textContent).toContain('new-server');
+
+    resolveOld([{ name: 'old-server', command: 'node', args: [], enabled: true }]);
+    await vi.advanceTimersByTimeAsync(20);
+    expect(el('#mcpServerList').textContent).toContain('new-server');
+    expect(el('#mcpServerList').textContent).not.toContain('old-server');
+  });
+
   it('添加 MCP 服务器：校验与成功清空输入', async () => {
     el('#btnAddMCPServer').click();
     await new Promise((r) => setTimeout(r, 10));
@@ -973,6 +1007,46 @@ describe('memory-modal', () => {
     await new Promise((r) => setTimeout(r, 10));
     expect(hoisted.removeEntryById).toHaveBeenCalledWith('mem_1');
     expect(hoisted.toast).toHaveBeenCalledWith('记忆已删除', 'info', 1500);
+  });
+
+  it('删除失败提示且保留列表', async () => {
+    hoisted.loadAllEntries.mockResolvedValue([memoryEntry('mem_1', 'fact', '要删除', 5)]);
+    await openMemoryModal();
+    hoisted.showConfirm.mockResolvedValueOnce(true);
+    hoisted.removeEntryById.mockRejectedValueOnce(new Error('disk full'));
+    (el('#memoryListSimple .memory-item-delete') as HTMLElement).click();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(hoisted.toast).toHaveBeenCalledWith('删除记忆失败: disk full', 'error');
+    expect(el('#memoryListSimple').textContent).toContain('要删除');
+  });
+
+  it('旧列表响应不覆盖新列表', async () => {
+    let resolveOld!: (v: unknown[]) => void;
+    let resolveNew!: (v: unknown[]) => void;
+    hoisted.loadAllEntries
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveOld = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveNew = resolve;
+          }),
+      );
+
+    const first = openMemoryModal();
+    const second = openMemoryModal();
+    resolveNew([memoryEntry('mem_new', 'fact', '新记忆', 5)]);
+    await second;
+    expect(el('#memoryListSimple').textContent).toContain('新记忆');
+
+    resolveOld([memoryEntry('mem_old', 'fact', '旧记忆', 5)]);
+    await first;
+    expect(el('#memoryListSimple').textContent).toContain('新记忆');
+    expect(el('#memoryListSimple').textContent).not.toContain('旧记忆');
   });
 
   it('添加记忆：类型/内容/重要性、取消与空内容', async () => {

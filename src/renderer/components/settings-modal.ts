@@ -139,13 +139,16 @@ export function initSettingsModal(): void {
   });
 
   // ── v5.0 MCP 服务器管理 ──
+  let mcpListSeq = 0;
   async function renderMCPServerList(): Promise<void> {
+    const requestId = ++mcpListSeq;
     const { getMCPServers, getMCPServerStatuses, toggleMCPServer, removeMCPServer } =
       await import('../services/mcp-client.js');
     const { refreshMCPTools } = await import('../services/tool-registry.js');
     const container = document.querySelector('#mcpServerList')!;
-    const servers = await getMCPServers();
-    const statuses = await getMCPServerStatuses();
+    const [servers, statuses] = await Promise.all([getMCPServers(), getMCPServerStatuses()]);
+    // 打开设置/切换/删除可能并发刷新，只允许最新一次结果更新列表。
+    if (requestId !== mcpListSeq) return;
 
     if (servers.length === 0) {
       container.innerHTML =

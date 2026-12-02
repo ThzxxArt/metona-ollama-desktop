@@ -7,6 +7,7 @@ import { debounce, escapeHtml, formatTime } from '../utils/utils.js';
 import { exportAsMarkdown, exportAsHtml, exportAsTxt, renderMessages, clearMessages } from './chat-area.js';
 import { clearToolCardsExternal, clearTerminalExternal } from './workspace-panel.js';
 import { showConfirm } from './prompt-modal.js';
+import { showToast } from './toast.js';
 import { openModal, closeModal } from './modal.js';
 import { ChatDB } from '../db/chat-db.js';
 import { logSession, logWarn } from '../services/log-service.js';
@@ -54,33 +55,39 @@ export function initHistoryModal(): void {
     loadHistory();
   });
 
-  historyListEl.addEventListener('click', async (e) => {    const target = (e.target as HTMLElement).closest('[data-id]') as HTMLElement;
+  historyListEl.addEventListener('click', async (e) => {
+    const target = (e.target as HTMLElement).closest('[data-id]') as HTMLElement;
     if (!target) return;
     const sessionId = target.dataset.id!;
     const db = state.get<ChatDB | null>(KEYS.DB);
     if (!db) return;
 
-    if (target.classList.contains('btn-delete-session')) {
-      if (await showConfirm('确定删除此会话？', '删除会话')) {
-        await db.deleteSession(sessionId);
-        logSession('删除', sessionId);
-        const currentSession = state.get<ChatSession | null>(KEYS.CURRENT_SESSION);
-        if (currentSession && currentSession.id === sessionId) {
-          (document.querySelector('#btnNewChat') as HTMLElement).click();
+    try {
+      if (target.classList.contains('btn-delete-session')) {
+        if (await showConfirm('确定删除此会话？', '删除会话')) {
+          await db.deleteSession(sessionId);
+          logSession('删除', sessionId);
+          const currentSession = state.get<ChatSession | null>(KEYS.CURRENT_SESSION);
+          if (currentSession && currentSession.id === sessionId) {
+            (document.querySelector('#btnNewChat') as HTMLElement).click();
+          }
+          loadHistory();
         }
-        loadHistory();
+      } else if (target.classList.contains('btn-export-md')) {
+        const session = await db.getSession(sessionId);
+        if (session) exportAsMarkdown(session);
+      } else if (target.classList.contains('btn-export-html')) {
+        const session = await db.getSession(sessionId);
+        if (session) exportAsHtml(session);
+      } else if (target.classList.contains('btn-export-txt')) {
+        const session = await db.getSession(sessionId);
+        if (session) exportAsTxt(session);
+      } else if (target.classList.contains('history-info') || target.classList.contains('history-item')) {
+        loadHistorySession(sessionId);
       }
-    } else if (target.classList.contains('btn-export-md')) {
-      const session = await db.getSession(sessionId);
-      if (session) exportAsMarkdown(session);
-    } else if (target.classList.contains('btn-export-html')) {
-      const session = await db.getSession(sessionId);
-      if (session) exportAsHtml(session);
-    } else if (target.classList.contains('btn-export-txt')) {
-      const session = await db.getSession(sessionId);
-      if (session) exportAsTxt(session);
-    } else if (target.classList.contains('history-info') || target.classList.contains('history-item')) {
-      loadHistorySession(sessionId);
+    } catch (err) {
+      logWarn('历史会话操作失败', (err as Error).message);
+      showToast(`操作失败: ${(err as Error).message}`, 'error');
     }
   });
 

@@ -1830,6 +1830,22 @@ describe('input-area 命令', () => {
     expect(last.toolCalls).toHaveLength(1);
   });
 
+  it('/retry 重试前保存失败仍继续执行', async () => {
+    const session = makeSession([msg('user', 'q'), msg('assistant', 'a')]);
+    state.set(KEYS.CURRENT_SESSION, session);
+    hoisted.saveSession.mockRejectedValueOnce(new Error('disk full'));
+    hoisted.runAgentLoop.mockImplementation(
+      async (_c: string, _i: string[], _h: unknown, cb: Record<string, (...args: never[]) => unknown>) => {
+        hoisted.lastCallbacks = cb;
+      },
+    );
+
+    el<HTMLTextAreaElement>('#chatInput').value = '/retry';
+    await sendMessage();
+    expect(hoisted.runAgentLoop).toHaveBeenCalled();
+    expect(hoisted.logError).toHaveBeenCalledWith('重试前保存会话失败', 'disk full');
+  });
+
   it('/retry 运行中切换会话：最终消息写入旧会话并持久化', async () => {
     const oldSession = makeSession([msg('user', 'q'), msg('assistant', 'a')], {
       id: 'retry-old',
@@ -2495,6 +2511,19 @@ describe('history-modal', () => {
     await new Promise((r) => setTimeout(r, 20));
     expect(hoisted.deleteSession).toHaveBeenCalledTimes(1);
     newChat.removeEventListener('click', spy);
+  });
+
+  it('删除失败提示错误且不切换当前会话', async () => {
+    const current = makeSession([], { id: 'keep-session' });
+    state.set(KEYS.CURRENT_SESSION, current);
+    hoisted.listSessionSummaries.mockResolvedValue(summaries);
+    hoisted.deleteSession.mockRejectedValueOnce(new Error('disk full'));
+    openHistoryModal();
+    await new Promise((r) => setTimeout(r, 20));
+    (document.querySelector('#historyList .btn-delete-session') as HTMLElement).click();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(el('#toastContainer').textContent).toContain('操作失败: disk full');
+    expect(state.get<ChatSession>(KEYS.CURRENT_SESSION)?.id).toBe('keep-session');
   });
 
   it('导出三种格式，会话不存在不导出', async () => {

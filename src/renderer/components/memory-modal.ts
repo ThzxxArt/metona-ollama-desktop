@@ -10,6 +10,7 @@ import { escapeHtml, formatTime } from '../utils/utils.js';
 import { openModal, closeModal } from './modal.js';
 
 let modalEl: HTMLElement;
+let memoryRenderSeq = 0;
 
 // ── 初始化 ──
 
@@ -52,13 +53,17 @@ export function initMemoryModal(): void {
     const target = e.target as HTMLElement;
     if (target.classList.contains('memory-item-delete')) {
       const id = target.dataset.id!;
-      const entries = await loadAllEntries();
-      const entry = entries.find(e => e.id === id);
-      if (entry && await showConfirm(`确定删除这条记忆？\n\n${entry.content.slice(0, 100)}`, '删除记忆')) {
-        // 按 ID 精确删除（取代旧的子串匹配删除，避免误删）
-        await removeEntryById(id);
-        renderList();
-        showToast('记忆已删除', 'info', 1500);
+      try {
+        const entries = await loadAllEntries();
+        const entry = entries.find(e => e.id === id);
+        if (entry && await showConfirm(`确定删除这条记忆？\n\n${entry.content.slice(0, 100)}`, '删除记忆')) {
+          // 按 ID 精确删除（取代旧的子串匹配删除，避免误删）
+          await removeEntryById(id);
+          await renderList();
+          showToast('记忆已删除', 'info', 1500);
+        }
+      } catch (err) {
+        showToast(`删除记忆失败: ${(err as Error).message}`, 'error');
       }
     }
   });
@@ -81,6 +86,7 @@ export function closeMemoryModal(): void {
 // ── 列表渲染 ──
 
 async function renderList(): Promise<void> {
+  const requestId = ++memoryRenderSeq;
   const listEl = modalEl.querySelector('#memoryListSimple') as HTMLElement;
   const footerEl = modalEl.querySelector('#memoryFooterSimple') as HTMLElement;
 
@@ -88,9 +94,12 @@ async function renderList(): Promise<void> {
   try {
     entries = await loadAllEntries();
   } catch (err) {
+    if (requestId !== memoryRenderSeq) return;
     listEl.innerHTML = `<div style="text-align:center;padding:20px;color:var(--text-muted);">加载失败: ${escapeHtml((err as Error).message)}</div>`;
     return;
   }
+  // 打开/添加/删除可能并发触发刷新；只允许最新一次结果更新列表。
+  if (requestId !== memoryRenderSeq) return;
 
   if (entries.length === 0) {
     listEl.innerHTML = `<div style="text-align:center;padding:32px 20px;color:var(--text-muted);">
