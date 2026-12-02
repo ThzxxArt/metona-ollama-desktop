@@ -110,6 +110,8 @@
 > **0.18.29** hardens tool-envelope names: quotes, newlines, and angle brackets in MCP tool names are sanitized instead of breaking the name attribute. Upgrades in place from 0.18.28.
 >
 > **0.18.30** isolates session goals: the goal lives in LoopContext.userGoal, so an old run's summary and checkpoints no longer read a newer run's global goal. Upgrades in place from 0.18.29.
+>
+> **0.18.31** fixes three issues: tool-result truncation no longer mutates the original object; max-turn/final-empty runs no longer save summaries; summaries fall back to the latest non-empty assistant. Upgrades in place from 0.18.30.
 
 ## Screenshots
 
@@ -133,11 +135,11 @@ Get the latest packages from [Releases](https://github.com/ThzxxArt/metona-ollam
 
 | Platform | Artifact | Notes |
 |---|---|---|
-| Windows x64 | `Metona.Ollama.Setup.v0.18.30.exe` | NSIS; unsigned, SmartScreen may warn |
-| Linux x64 | `Metona.Ollama.v0.18.30-x86_64.AppImage` | Portable; `chmod +x` then run |
-| Linux x64 | `metona-ollama_0.18.30_amd64.deb` | Debian / Ubuntu |
-| macOS x64 | `Metona.Ollama.v0.18.30-mac-x64.zip` | Unsigned, not notarized |
-| macOS arm64 | `Metona.Ollama.v0.18.30-mac-arm64.zip` | Apple Silicon |
+| Windows x64 | `Metona.Ollama.Setup.v0.18.31.exe` | NSIS; unsigned, SmartScreen may warn |
+| Linux x64 | `Metona.Ollama.v0.18.31-x86_64.AppImage` | Portable; `chmod +x` then run |
+| Linux x64 | `metona-ollama_0.18.31_amd64.deb` | Debian / Ubuntu |
+| macOS x64 | `Metona.Ollama.v0.18.31-mac-x64.zip` | Unsigned, not notarized |
+| macOS arm64 | `Metona.Ollama.v0.18.31-mac-arm64.zip` | Apple Silicon |
 
 Each release includes `SHA256SUMS.txt`. On macOS, if Gatekeeper blocks the app:
 
@@ -301,8 +303,8 @@ Stack: Electron 45 · TypeScript 6.0 · Vite 8 · Vitest 5 · `node:sqlite` · z
 ## Release
 
 ```bash
-git tag v0.18.30
-git push origin v0.18.30
+git tag v0.18.31
+git push origin v0.18.31
 ```
 
 GitHub Actions builds Windows / Linux / macOS artifacts, writes `SHA256SUMS.txt`, and creates the release.

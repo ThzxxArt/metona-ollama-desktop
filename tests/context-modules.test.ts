@@ -285,6 +285,16 @@ describe('会话摘要与检查点', () => {
     expect(formatSessionSummariesForContext([empty])).toContain('goal');
   });
 
+  it('末尾 assistant 为空时回退到最近有内容的 assistant', () => {
+    const summary = generateSessionSummary(
+      'goal',
+      [msg('assistant', 'first'), msg('assistant', ''), msg('assistant', '   ')],
+      [],
+      1,
+    );
+    expect(summary.summary).toBe('first');
+  });
+
   it('创建检查点并限制数量', () => {
     for (let i = 0; i < 7; i++) createCheckpoint(i, 'THINKING', [msg('user', 'x')], 0, 'goal');
     expect(() => clearCheckpoints()).not.toThrow();

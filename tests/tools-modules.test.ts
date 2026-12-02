@@ -51,6 +51,22 @@ describe('工具结果格式化', () => {
     expect(String((truncated.results as Array<{ content: string }>)[0].content)).toContain('已截断');
   });
 
+  it('截断不修改原始嵌套对象', () => {
+    const originalContent = 'b'.repeat(12000);
+    const original = {
+      success: true,
+      results: Array.from({ length: 10 }, () => ({ content: originalContent })),
+    } as unknown as ToolResult;
+
+    const out = truncateToolResult(original, 'web_search') as Record<string, unknown>;
+    const outItems = out.results as Array<{ content: string }>;
+    const originalItems = (original as unknown as { results: Array<{ content: string }> }).results;
+
+    expect(outItems[0].content).toContain('已截断');
+    expect(originalItems[0].content).toBe(originalContent);
+    expect(originalItems[9].content).toBe(originalContent);
+  });
+
   it('兜底预览对象', () => {
     const r = {
       success: true,

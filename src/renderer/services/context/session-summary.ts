@@ -62,13 +62,13 @@ export function generateSessionSummary(
 ): SessionSummary {
   const toolsUsed = [...new Set(toolRecords.map((t) => t.name))];
   const assistantMessages = messages.filter((m) => m.role === 'assistant');
-  const lastAssistant = assistantMessages[assistantMessages.length - 1];
+  const lastAssistantWithContent = [...assistantMessages].reverse().find((m) => (m.content || '').trim().length > 0);
 
   return {
     id: `session_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
     createdAt: Date.now(),
     goal: goal.slice(0, 200),
-    summary: (lastAssistant?.content || '').slice(0, 500),
+    summary: (lastAssistantWithContent?.content || '').slice(0, 500),
     toolsUsed,
     keyFindings: [],
     tokenUsage: totalTokens,

@@ -22,6 +22,7 @@ export async function handleReflecting(
 
   if (ctx.loopCount >= ctx.maxLoops) {
     logWarn('ReAct Agent Loop 达到最大迭代次数限制');
+    ctx.loopFailed = true;
     callbacks.onDone(ctx.content || '（达到最大工具调用次数限制）', ctx.allToolRecords, makeStats(ctx));
     transition(ctx, S.TERMINATED);
     return;
@@ -64,6 +65,11 @@ export async function handleReflecting(
     logWarn('修改后未验证，注入一次 Harness 验证提示');
     transition(ctx, S.THINKING);
     return;
+  }
+
+  // 最终仍无可见内容：标记为不完整 run，跳过会话摘要。
+  if (!ctx.content.trim()) {
+    ctx.loopFailed = true;
   }
 
   try {

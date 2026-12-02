@@ -42,34 +42,29 @@ export function truncateToolResult(result: ToolResult, toolName: string): ToolRe
 
   const arrayFields = ['results', 'entries', '_fetched', 'structured', 'files', 'matches'];
   for (const field of arrayFields) {
-    if (Array.isArray(truncated[field])) {
-      const arr = truncated[field] as unknown[];
-      if (arr.length > 50) {
-        (truncated as Record<string, unknown>)[`_original_${field}_count`] = arr.length;
-        (truncated as Record<string, unknown>)[field] = arr.slice(0, 50);
-      }
-      const innerLargeKeys = [
-        'content',
-        'snippet',
-        'text',
-        'stdout',
-        'output',
-        'formatted',
-        'data',
-        'result',
-        'stderr',
-      ];
-      for (const item of (truncated as Record<string, unknown>)[field] as unknown[]) {
-        if (item && typeof item === 'object' && !Array.isArray(item)) {
-          const record = item as Record<string, unknown>;
-          for (const key of innerLargeKeys) {
-            if (typeof record[key] === 'string' && (record[key] as string).length > 8000) {
-              record[key] = truncateStringField(record[key] as string, 6000, 2000);
-            }
-          }
+    if (!Array.isArray(truncated[field])) continue;
+
+    const arr = truncated[field] as unknown[];
+    const limited = arr.length > 50 ? arr.slice(0, 50) : arr;
+    if (arr.length > 50) {
+      (truncated as Record<string, unknown>)[`_original_${field}_count`] = arr.length;
+    }
+
+    const innerLargeKeys = ['content', 'snippet', 'text', 'stdout', 'output', 'formatted', 'data', 'result', 'stderr'];
+    const cloned = limited.map((item) => {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
+      const record = item as Record<string, unknown>;
+      let copy: Record<string, unknown> | null = null;
+      for (const key of innerLargeKeys) {
+        if (typeof record[key] === 'string' && (record[key] as string).length > 8000) {
+          copy ??= { ...record };
+          copy[key] = truncateStringField(record[key] as string, 6000, 2000);
         }
       }
-    }
+      return copy ?? item;
+    });
+
+    (truncated as Record<string, unknown>)[field] = cloned;
   }
 
   const finalStr = JSON.stringify(truncated);

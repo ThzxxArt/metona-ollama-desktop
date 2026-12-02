@@ -289,6 +289,8 @@ describe('runAgentLoop 基础流程', () => {
     const callbacks = makeCallbacks();
     await runAgentLoop('问', [], [], callbacks);
     expect(callbacks.onDone).toHaveBeenCalledWith('（模型未返回内容）', undefined, expect.anything());
+    expect(hoisted.generateSessionSummary).not.toHaveBeenCalled();
+    expect(hoisted.saveSessionSummary).not.toHaveBeenCalled();
   });
 
   it('onNewIteration 在多轮时收到上一轮工具与统计', async () => {
@@ -663,6 +665,8 @@ describe('runAgentLoop 中止与异常', () => {
     const [content, records] = vi.mocked(callbacks.onDone).mock.calls[0];
     expect(content).toBe('（达到最大工具调用次数限制）');
     expect(records).toHaveLength(2);
+    expect(hoisted.generateSessionSummary).not.toHaveBeenCalled();
+    expect(hoisted.saveSessionSummary).not.toHaveBeenCalled();
   });
 
   it('上下文消息数超过硬上限时先压缩再继续', async () => {
