@@ -322,6 +322,14 @@ export function getSelectedModel(): string {
 }
 
 export function setSelectedModel(modelName: string): void {
+  // 已保存的模型可能暂时不在列表（服务未启动/模型被卸载）；补一个占位选项，
+  // 避免 <select> 把 value 回退为空并把用户选择覆盖成 ''。
+  if (modelName && !Array.from(modelSelectEl.options).some((opt) => opt.value === modelName)) {
+    const option = document.createElement('option');
+    option.value = modelName;
+    option.textContent = `${modelName}（未加载）`;
+    modelSelectEl.appendChild(option);
+  }
   modelSelectEl.value = modelName;
   modelSelectEl.dispatchEvent(new Event('change'));
 }

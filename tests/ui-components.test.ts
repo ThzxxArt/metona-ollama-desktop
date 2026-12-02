@@ -794,6 +794,22 @@ describe('model-bar', () => {
     expect(state.get<{ model: string }>(KEYS.CURRENT_SESSION)?.model).toBe('x');
   });
 
+  it('setSelectedModel 对列表缺失的模型补占位并保留选择', async () => {
+    state.set(KEYS.CURRENT_SESSION, { id: 's', model: 'old', messages: [] });
+    state.set(
+      KEYS.API,
+      makeApi({ showModel: vi.fn(async () => ({ capabilities: ['completion'], model_info: {} })) }) as never,
+    );
+    const select = el<HTMLSelectElement>('#modelSelect');
+    select.innerHTML = '<option value="x">x</option>';
+    setSelectedModel('missing-model');
+    await new Promise((r) => setTimeout(r, 10));
+    expect(select.value).toBe('missing-model');
+    expect(Array.from(select.options).some((o) => o.value === 'missing-model')).toBe(true);
+    expect(state.get('_defaultModel')).toBe('missing-model');
+    expect(hoisted.saveSetting).toHaveBeenCalledWith('selectedModel', 'missing-model');
+  });
+
   it('formatCtxLen 三种量级', () => {
     expect(formatCtxLen(1048576)).toBe('1M');
     expect(formatCtxLen(32768)).toBe('32K');
