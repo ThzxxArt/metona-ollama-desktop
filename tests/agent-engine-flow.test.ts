@@ -825,7 +825,7 @@ describe('runAgentLoop 补充分支', () => {
     expect(callbacks.onToolCallError).toHaveBeenCalledWith('read_file', '用户取消', expect.anything());
   });
 
-  it('同轮重复只读调用在无缓存时仍执行两次', async () => {
+  it('同轮重复只读调用共享一次执行', async () => {
     const chatStream = vi.fn(async (_params: any, onChunk: any) => {
       onChunk({
         message: {
@@ -838,8 +838,12 @@ describe('runAgentLoop 补充分支', () => {
       onChunk(finalChunk('done'));
     });
     state.set(KEYS.API, makeApi(chatStream));
-    await runAgentLoop('dup', [], [], makeCallbacks());
-    expect(hoisted.executeTool).toHaveBeenCalledTimes(2);
+    const callbacks = makeCallbacks();
+    await runAgentLoop('dup', [], [], callbacks);
+    expect(hoisted.executeTool).toHaveBeenCalledTimes(1);
+    expect(
+      vi.mocked(callbacks.onToolCallResult).mock.calls.filter(([name]) => name === 'read_file').length,
+    ).toBeGreaterThanOrEqual(2);
   });
 
   it('过期缓存被删除后重新执行工具', async () => {

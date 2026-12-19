@@ -10,6 +10,7 @@ vi.mock('../src/renderer/services/tool-registry.js', () => ({
 }));
 
 import { state } from '../src/renderer/state/state.js';
+import { setWorkspaceDirPath } from '../src/renderer/services/workspace-state.js';
 import {
   SIDE_EFFECT_TOOLS,
   getAdjustedToolTimeout,
@@ -36,6 +37,7 @@ function call(name: string, args: Record<string, unknown> = {}): ToolCall {
 beforeEach(() => {
   hoisted.executeTool.mockReset();
   clearToolCache();
+  setWorkspaceDirPath('');
   state.set('httpTimeout', 900_000);
   state.set('commandTimeout', 0);
 });
@@ -194,6 +196,18 @@ describe('hasPathDependency', () => {
     expect(
       hasPathDependency(call('delete_file', { paths: ['/ws/a.txt'] }), [call('edit_file', { path: '/ws/a.txt' })]),
     ).toBe(true);
+  });
+
+  it('相对路径/绝对路径与 Windows 大小写视为同路径', () => {
+    setWorkspaceDirPath('/ws');
+    expect(pathsConflict('a.txt', '/ws/a.txt')).toBe(true);
+    expect(pathsConflict('sub/a.txt', '/ws/sub')).toBe(true);
+    expect(pathsConflict('/ws/a.txt', '/ws/ab.txt')).toBe(false);
+    expect(hasPathDependency(call('read_file', { path: 'a.txt' }), [call('write_file', { path: '/ws/a.txt' })])).toBe(
+      true,
+    );
+    setWorkspaceDirPath('');
+    expect(pathsConflict('C:\\Work\\A.txt', 'c:/work/a.txt')).toBe(true);
   });
 
   it('file_transfer/compress/download_file 的写入路径参与检测', () => {

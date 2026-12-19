@@ -112,6 +112,12 @@ describe('设置数据分支', () => {
     expect(hoisted.toast).toHaveBeenCalledWith('没有可导出的会话', 'warning');
   });
 
+  it('导出读取会话失败时提示错误', async () => {
+    db.getAllSessions.mockRejectedValueOnce(new Error('db locked'));
+    await exportAllSessions();
+    expect(hoisted.toast).toHaveBeenCalledWith('导出失败: db locked', 'error');
+  });
+
   it('导出取消密码/无密码取消确认/写盘失败/加密异常', async () => {
     hoisted.prompt.mockResolvedValueOnce(null);
     await exportAllSessions();

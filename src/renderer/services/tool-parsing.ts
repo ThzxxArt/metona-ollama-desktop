@@ -21,13 +21,16 @@ export function parseToolCallsFromText(content: string): ToolCall[] {
   const calls: ToolCall[] = [];
 
   // 辅助函数：尝试解析 JSON 参数字符串，容错处理
+  const isArgsObject = (value: unknown): value is Record<string, unknown> =>
+    !!value && typeof value === 'object' && !Array.isArray(value);
   const tryParseArgs = (argsStr: string): Record<string, unknown> | null => {
     const TICK = String.fromCharCode(96);
     const tickJson = TICK + TICK + TICK + 'json';
     const tick3 = TICK + TICK + TICK;
     try {
       let cleaned = argsStr.split(tickJson).join('').split(tick3).join('').trim();
-      return JSON.parse(cleaned);
+      const parsed: unknown = JSON.parse(cleaned);
+      return isArgsObject(parsed) ? parsed : null;
     } catch {
       try {
         let fixed = argsStr
@@ -37,7 +40,8 @@ export function parseToolCallsFromText(content: string): ToolCall[] {
           .split(tickJson).join('')
           .split(tick3).join('')
           .trim();
-        return JSON.parse(fixed);
+        const parsed: unknown = JSON.parse(fixed);
+        return isArgsObject(parsed) ? parsed : null;
       } catch {
         return null;
       }
@@ -72,7 +76,7 @@ export function parseToolCallsFromText(content: string): ToolCall[] {
       const parsed = JSON.parse(inner);
       const toolName = parsed.name || parsed.function?.name || '';
       const toolArgs = parsed.arguments || parsed.function?.arguments || parsed.parameters || {};
-      if (toolName && isValidToolName(toolName)) {
+      if (toolName && isValidToolName(toolName) && isArgsObject(toolArgs)) {
         calls.push({ type: 'function', function: { name: toolName, arguments: toolArgs } });
       }
     } catch {
@@ -93,7 +97,7 @@ export function parseToolCallsFromText(content: string): ToolCall[] {
       const parsed = JSON.parse(jsonStr);
       const toolName = parsed.name || '';
       const toolArgs = parsed.arguments || parsed.parameters || {};
-      if (toolName && isValidToolName(toolName)) {
+      if (toolName && isValidToolName(toolName) && isArgsObject(toolArgs)) {
         calls.push({ type: 'function', function: { name: toolName, arguments: toolArgs } });
       }
     } catch {

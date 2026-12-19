@@ -76,7 +76,6 @@ import {
   getToolCache,
   isCacheValid,
   getToolCacheKey,
-  isDuplicateCall,
   clearToolCache,
   deleteToolCache,
   affectsWorkspace,
@@ -183,24 +182,8 @@ async function handleExecuting(
   }
 
   /** 执行单个工具（含智能重试：永久错误立即返回，瞬态错误最多重试 MAX_RETRIES 次） */
-  const executeSingleTool = async (call: ToolCall): Promise<[ToolCallRecord, string | null]> => {
+  const executeSingleToolInner = async (call: ToolCall): Promise<[ToolCallRecord, string | null]> => {
     const cacheKey = getToolCacheKey(call.function.name, call.function.arguments);
-
-    if (isDuplicateCall(call, ctx.toolCalls)) {
-      // D4: 有副作用的工具不返回缓存，需实际执行（如 write_file、run_command）
-      if (!SIDE_EFFECT_TOOLS.has(call.function.name)) {
-        logWarn(`跳过重复工具调用: ${call.function.name}`);
-        const cached = getToolCache(cacheKey);
-        if (cached) {
-          return [{
-            name: call.function.name, arguments: call.function.arguments,
-            result: cached.result, status: 'success' as const, timestamp: Date.now()
-          }, null];
-        }
-      } else {
-        logInfo(`有副作用的工具重复调用，实际执行: ${call.function.name}`);
-      }
-    }
 
     // 副作用工具绝不能命中缓存，否则同轮重复 write_file/run_command 会被跳过。
     if (!SIDE_EFFECT_TOOLS.has(call.function.name)) {
@@ -428,6 +411,41 @@ async function handleExecuting(
       result: { ...lastFailure, success: false, error: buildErrorWithRecovery(lastFailure.error || '工具执行失败') },
       status: 'error' as const, timestamp: Date.now(), durationMs: Date.now() - executionStartedAt
     }, null];
+  };
+
+  /**
+   * 同批次相同参数的只读调用共享一次执行。
+   * 之前只在缓存已有结果时跳过，同批并发调用会都执行一遍，日志却声称“跳过重复”。
+   */
+  const inFlightReads = new Map<string, Promise<[ToolCallRecord, string | null]>>();
+  const executeSingleTool = (call: ToolCall): Promise<[ToolCallRecord, string | null]> => {
+    const toolName = call.function.name;
+    if (SIDE_EFFECT_TOOLS.has(toolName)) {
+      return executeSingleToolInner(call);
+    }
+    const cacheKey = getToolCacheKey(toolName, call.function.arguments);
+    const existing = inFlightReads.get(cacheKey);
+    if (existing) {
+      return existing.then(([record]) => {
+        logWarn(`同批重复只读调用复用结果: ${toolName}`);
+        return [
+          {
+            ...record,
+            name: toolName,
+            arguments: call.function.arguments,
+            timestamp: Date.now(),
+          },
+          null,
+        ];
+      });
+    }
+    const pending = executeSingleToolInner(call);
+    inFlightReads.set(cacheKey, pending);
+    const cleanup = (): void => {
+      if (inFlightReads.get(cacheKey) === pending) inFlightReads.delete(cacheKey);
+    };
+    pending.then(cleanup, cleanup);
+    return pending;
   };
 
   // 按批次执行

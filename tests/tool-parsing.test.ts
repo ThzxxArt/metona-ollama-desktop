@@ -57,4 +57,9 @@ Action Input: {"path": "src/main.ts"}
     expect(calls).toHaveLength(1);
     expect(calls[0].function.arguments.path).toBe('file.txt');
   });
+
+  it('拒绝非对象参数（数组/字符串）', () => {
+    expect(parseToolCallsFromText('<tool_call>{"name":"read_file","arguments":["a"]}</tool_call>')).toEqual([]);
+    expect(parseToolCallsFromText('<tool_call>{"name":"read_file","arguments":"a.txt"}</tool_call>')).toEqual([]);
+  });
 });

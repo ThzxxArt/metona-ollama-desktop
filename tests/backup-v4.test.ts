@@ -307,6 +307,18 @@ describe('.metona 导入兼容', () => {
     expect(hoisted.refreshConnection).not.toHaveBeenCalled();
   });
 
+  it('拒绝设置确认时不应用备份主题', async () => {
+    hoisted.confirm.mockResolvedValue(false);
+    await importPayload({
+      backupVersion: 4,
+      sessions: [session],
+      settings: [{ key: 'themeMode', value: 'dark' }],
+      theme: 'dark',
+    });
+    expect(db.saveSettingsBatch).not.toHaveBeenCalled();
+    expect(localStorage.getItem('metona-theme')).toBeNull();
+  });
+
   it('恶意/类型错误的 settings 被过滤，只写入合法项', async () => {
     await importPayload({
       backupVersion: 4,

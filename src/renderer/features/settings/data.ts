@@ -33,31 +33,31 @@ import {
 export async function exportAllSessions(): Promise<void> {
   const db = state.get<ChatDB | null>(KEYS.DB);
   if (!db) return;
-  const sessions = await db.getAllSessions();
-  if (sessions.length === 0) {
-    showToast('没有可导出的会话', 'warning');
-    return;
-  }
-
-  const [settings, memory, meta] = await Promise.all([
-    collectBackupSettings(db),
-    readMemoryForBackup(),
-    resolveAppMeta(),
-  ]);
-
-  const backup = createBackupPayload({
-    sessions,
-    sessionSummaries: getSessionSummariesBackup(),
-    metricsHistory: getMetricsBackup(),
-    traceFallback: getTraceFallbackBackup(),
-    theme: localStorage.getItem('metona-theme') || 'auto',
-    settings,
-    memory,
-    appVersion: meta.appVersion,
-    platform: meta.platform,
-  });
-
   try {
+    const sessions = await db.getAllSessions();
+    if (sessions.length === 0) {
+      showToast('没有可导出的会话', 'warning');
+      return;
+    }
+
+    const [settings, memory, meta] = await Promise.all([
+      collectBackupSettings(db),
+      readMemoryForBackup(),
+      resolveAppMeta(),
+    ]);
+
+    const backup = createBackupPayload({
+      sessions,
+      sessionSummaries: getSessionSummariesBackup(),
+      metricsHistory: getMetricsBackup(),
+      traceFallback: getTraceFallbackBackup(),
+      theme: localStorage.getItem('metona-theme') || 'auto',
+      settings,
+      memory,
+      appVersion: meta.appVersion,
+      platform: meta.platform,
+    });
+
     const password = await showPrompt({
       title: '设置备份密码（可选）',
       message:
@@ -206,6 +206,7 @@ export async function importSessions(filePath: string): Promise<void> {
     // ── v4 设置：逐项校验类型后二次确认，敏感键/MCP 配置绝不静默写入 ──
     const sanitized = sanitizeBackupSettings(dataObj.settings);
     let settingsApplied = 0;
+    let settingsDeclined = false;
     if (sanitized.accepted.length > 0) {
       const ok = await showConfirm(
         `备份包含 ${sanitized.accepted.length} 项设置，导入将覆盖当前设置（API Key/Secret 不在备份中）。继续？`,
@@ -214,6 +215,8 @@ export async function importSessions(filePath: string): Promise<void> {
       if (ok) {
         await db.saveSettingsBatch(sanitized.accepted);
         settingsApplied = sanitized.accepted.length;
+      } else {
+        settingsDeclined = true;
       }
     }
     if (sanitized.mcpServers && sanitized.mcpServers.length > 0) {
@@ -247,10 +250,11 @@ export async function importSessions(filePath: string): Promise<void> {
       }
     }
 
-    // ── 主题：优先旧字段 theme，其次 v4 settings 中的 themeMode ──
+    // ── 主题：优先旧字段 theme，其次 v4 settings 中的 themeMode；拒绝设置导入时不应用主题 ──
     const importedThemeMode = sanitized.accepted.find((entry) => entry.key === 'themeMode')?.value;
-    const theme =
-      typeof dataObj.theme === 'string' && dataObj.theme
+    const theme = settingsDeclined
+      ? ''
+      : typeof dataObj.theme === 'string' && dataObj.theme
         ? dataObj.theme
         : typeof importedThemeMode === 'string'
           ? importedThemeMode

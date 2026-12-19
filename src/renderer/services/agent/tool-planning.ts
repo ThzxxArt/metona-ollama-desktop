@@ -6,6 +6,8 @@ import { state } from '../../state/state.js';
 import { executeTool } from '../tool-registry.js';
 import { logInfo } from '../log-service.js';
 import { stableStringify } from '../../utils/utils.js';
+import { getWorkspaceDirPath } from '../workspace-state.js';
+import { isPathInside, normalizePath, resolveAgainstWorkspace } from '../../../shared/security/path-policy.js';
 import type { ToolCall, ToolResult } from '../../types.js';
 
 export const SIDE_EFFECT_TOOLS = new Set([
@@ -255,9 +257,14 @@ function extractAffectedPaths(call: ToolCall): string[] {
 
 export function pathsConflict(a: string, b: string): boolean {
   if (!a || !b) return false;
-  const na = a.replace(/\\/g, '/').replace(/\/+$/, '');
-  const nb = b.replace(/\\/g, '/').replace(/\/+$/, '');
-  return na === nb || na.startsWith(nb + '/') || nb.startsWith(na + '/');
+  const workspaceDir = getWorkspaceDirPath();
+  const left = workspaceDir ? resolveAgainstWorkspace(workspaceDir, a) : normalizePath(a);
+  const right = workspaceDir ? resolveAgainstWorkspace(workspaceDir, b) : normalizePath(b);
+  if (!left || !right) return false;
+  const platform = typeof window !== 'undefined' ? window.metonaDesktop?.sys?.platform : undefined;
+  const opts = platform && /win/i.test(platform) ? { caseInsensitive: true } : {};
+  // 双向包含判断，自动按路径分段比较并处理 Windows 大小写/分隔符差异。
+  return isPathInside(left, right, opts) || isPathInside(right, left, opts);
 }
 
 export function validateToolArgsQuick(toolName: string, args: Record<string, unknown>): string | null {
