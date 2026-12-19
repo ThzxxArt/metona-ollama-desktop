@@ -51,7 +51,7 @@
 - **更新检查**：启动后异步检查 GitHub Release，只提示，不静默安装。
 
 > [!WARNING]
-> **0.18.45** 提升输入提示词缓存命中率：日期/记忆/摘要/工作空间/运行时状态移到 user 消息尾部，系统提示保持稳定；预算内保留完整历史；历史上限 30→200；MCP 工具按名称稳定排序。可直接覆盖 0.18.44。
+> **0.18.46** 记忆一致性与超时修复：MEMORY.md 写入失败不再污染缓存，add/replace 先克隆后持久化，clearAll 同步清 embedding、访问统计写回读取最新缓存；HTTP 超时禁用时 web_fetch 不再强制 90s。可直接覆盖 0.18.45。
 
 ## 界面预览
 
@@ -75,11 +75,11 @@
 
 | 平台 | 产物 | 说明 |
 |---|---|---|
-| Windows x64 | `Metona.Ollama.Setup.v0.18.45.exe` | NSIS 安装包；未签名，SmartScreen 可能提示 |
-| Linux x64 | `Metona.Ollama.v0.18.45-x86_64.AppImage` | 免安装，`chmod +x` 后运行 |
-| Linux x64 | `metona-ollama_0.18.45_amd64.deb` | Debian / Ubuntu 安装包 |
-| macOS x64 | `Metona.Ollama.v0.18.45-mac-x64.zip` | 未签名、未公证 |
-| macOS arm64 | `Metona.Ollama.v0.18.45-mac-arm64.zip` | Apple Silicon |
+| Windows x64 | `Metona.Ollama.Setup.v0.18.46.exe` | NSIS 安装包；未签名，SmartScreen 可能提示 |
+| Linux x64 | `Metona.Ollama.v0.18.46-x86_64.AppImage` | 免安装，`chmod +x` 后运行 |
+| Linux x64 | `metona-ollama_0.18.46_amd64.deb` | Debian / Ubuntu 安装包 |
+| macOS x64 | `Metona.Ollama.v0.18.46-mac-x64.zip` | 未签名、未公证 |
+| macOS arm64 | `Metona.Ollama.v0.18.46-mac-arm64.zip` | Apple Silicon |
 
 每个 Release 附带 `SHA256SUMS.txt`。macOS 首次打开如被拦截，可在“系统设置 → 隐私与安全性”中允许，或执行：
 
@@ -256,8 +256,8 @@ npm start
 ## 发布
 
 ```bash
-git tag v0.18.45
-git push origin v0.18.45
+git tag v0.18.46
+git push origin v0.18.46
 ```
 
 GitHub Actions 会构建 Windows / Linux / macOS 产物，生成 `SHA256SUMS.txt` 并创建 Release。发布流程见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#发布)。

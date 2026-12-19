@@ -103,6 +103,16 @@ describe('MEMORY.md IO 与 CRUD', () => {
     await expect(addEntry('bad' as never, 'valid content')).rejects.toThrow('无效的记忆类型');
   });
 
+  it('replaceEntry 写入失败不污染缓存', async () => {
+    await addEntry('fact', '用户喜欢咖啡', 5, ['咖啡']);
+    const failureBridge = bridge();
+    failureBridge.memoryAccess.write = async () => ({ success: false, error: 'disk full' });
+    (window as unknown as { metonaDesktop: unknown }).metonaDesktop = failureBridge;
+    await expect(replaceEntry('用户喜欢咖啡', '用户喜欢茶')).rejects.toThrow('写入 MEMORY.md 失败');
+    const entries = await loadAllEntries();
+    expect(entries[0].content).toBe('用户喜欢咖啡');
+  });
+
   it('replaceEntry 成功/未找到/多匹配/安全拦截', async () => {
     await addEntry('fact', '用户喜欢咖啡', 5, ['咖啡']);
     await expect(replaceEntry('用户喜欢咖啡', '用户喜欢茶')).resolves.toMatchObject({ success: true });
@@ -131,10 +141,12 @@ describe('MEMORY.md IO 与 CRUD', () => {
     await expect(removeEntryById(entries[0].id)).resolves.toMatchObject({ success: true });
   });
 
-  it('clearAll 清空文件', async () => {
+  it('clearAll 清空文件并清理 embedding 缓存', async () => {
     await addEntry('fact', '用户喜欢咖啡', 5, ['咖啡']);
+    const before = hoisted.cleared;
     await clearAll();
     expect(hoisted.file).toBe('');
+    expect(hoisted.cleared).toBe(before + 1);
   });
 
   it('initMemoryFile 调用专用 IPC', async () => {
@@ -351,6 +363,8 @@ describe('记忆服务分支补齐', () => {
     (window as unknown as { metonaDesktop: unknown }).metonaDesktop = d;
     invalidateMemoryCache();
     await expect(addEntry('fact', '写入失败测试')).rejects.toThrow('写入 MEMORY.md 失败');
+    // 写入失败后不能保留已修改的内存缓存
+    await expect(loadAllEntries()).resolves.toEqual([]);
   });
 
   it('安全扫描拦截密钥与不可见 Unicode', async () => {

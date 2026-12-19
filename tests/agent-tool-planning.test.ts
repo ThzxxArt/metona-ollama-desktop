@@ -75,6 +75,9 @@ describe('getAdjustedToolTimeout', () => {
     expect(getAdjustedToolTimeout('web_fetch', { url: 'https://example.com' })).toBe(900_000);
     expect(getAdjustedToolTimeout('write_file', { content: 'x'.repeat(100_001) })).toBe(30_000);
     expect(getAdjustedToolTimeout('write_file', { content: 'small' })).toBe(15_000);
+    // 用户禁用 HTTP 超时（0）时，视频抓取也不能被强制加回 90s
+    state.set('httpTimeout', 0);
+    expect(getAdjustedToolTimeout('web_fetch', { url: 'https://youtube.com/watch?v=1' })).toBe(0);
   });
 
   it('spawn_task 跟随子代理超时并留出回传余量', () => {

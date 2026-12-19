@@ -71,7 +71,7 @@ export function getAdjustedToolTimeout(toolName: string, args: Record<string, un
     timeout = subAgentTimeout > 0 ? subAgentTimeout + SUB_AGENT_TIMEOUT_MARGIN_MS : 0;
   }
 
-  if (toolName === 'web_fetch' && args.url) {
+  if (timeout > 0 && toolName === 'web_fetch' && args.url) {
     const url = String(args.url);
     if (url.includes('youtube') || url.includes('video') || url.includes('mp4')) {
       timeout = Math.max(timeout, 90_000);

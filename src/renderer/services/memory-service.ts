@@ -538,15 +538,14 @@ function scheduleHitsFlush(): void {
   _hitsFlushTimer = setTimeout(async () => {
     _hitsFlushTimer = null;
     try {
-      const entries = _entriesCache;
-      if (entries && entries.length > 0) {
-        // 仅为访问统计（hits/last）写回，不新增/改动记忆条目。
-        // 必须走写入锁：否则与 add/replace/remove 并发时，
-        // 旧缓存快照可能覆盖掉正在写入的新条目（丢失记忆）
-        await withWriteLock(() =>
-          writeMemoryFile(serializeMemoryMd(entries), '访问统计写回，无新条目')
-        );
-      }
+      // 必须在拿到写入锁后再读取当前缓存，避免排队期间已有 CRUD 写入导致旧快照覆盖新数据。
+      await withWriteLock(async () => {
+        const entries = _entriesCache;
+        if (entries && entries.length > 0) {
+          // 仅为访问统计（hits/last）写回，不新增/改动记忆条目。
+          await writeMemoryFile(serializeMemoryMd(entries), '访问统计写回，无新条目');
+        }
+      });
     } catch {
       // 写回失败不影响主流程，下次访问会再次调度
     }
@@ -556,9 +555,15 @@ function scheduleHitsFlush(): void {
 /** 写入条目（同步更新缓存）
  *  reason: 操作来源（新增/替换/删除/衰减清理等），透传给主进程日志 */
 async function persistEntries(entries: MemoryEntry[], reason?: string): Promise<void> {
-  _entriesCache = entries;
   const fileContent = entries.length > 0 ? serializeMemoryMd(entries) : '';
-  await writeMemoryFile(fileContent, reason);
+  try {
+    await writeMemoryFile(fileContent, reason);
+  } catch (err) {
+    // 写入失败：调用方可能已修改原有缓存数组/对象，丢弃缓存，下次从磁盘重建。
+    invalidateMemoryCache();
+    throw err;
+  }
+  _entriesCache = entries;
   // 记忆内容变化后，旧的 embedding 向量不再对应当前文本，必须失效。
   // 记忆写入频率低，整体清空缓存比逐条追踪更安全（不会留下脏向量）。
   try {
@@ -783,15 +788,14 @@ export async function addEntry(
       tags: tags.slice(0, 5),
     };
 
-    entries.push(entry);
-
-    const fileContent = serializeMemoryMd(entries);
+    const updatedEntries = [...entries, entry];
+    const fileContent = serializeMemoryMd(updatedEntries);
     const validation = validateMemoryMd(fileContent);
     if (!validation.valid) {
       throw new Error(`序列化后校验失败: ${validation.error}`);
     }
 
-    await persistEntries(entries, '新增记忆');
+    await persistEntries(updatedEntries, '新增记忆');
     logMemory(`新增: ${type}`, content.slice(0, 60));
     return entry;
   });
@@ -827,19 +831,20 @@ export async function replaceEntry(oldText: string, newContent: string): Promise
     }
 
     const target = matches[0];
-    target.content = newContent.trim();
-    // 自动刷新标签
-    if (target.tags.length === 0) {
-      target.tags = extractTags(newContent);
-    }
+    const updatedTarget: MemoryEntry = {
+      ...target,
+      content: newContent.trim(),
+      tags: target.tags.length === 0 ? extractTags(newContent) : [...target.tags],
+    };
+    const updatedEntries = entries.map(e => (e.id === target.id ? updatedTarget : e));
 
-    const fileContent = serializeMemoryMd(entries);
+    const fileContent = serializeMemoryMd(updatedEntries);
     const validation = validateMemoryMd(fileContent);
     if (!validation.valid) {
       return { success: false, message: `序列化后校验失败: ${validation.error}` };
     }
 
-    await persistEntries(entries, '替换记忆');
+    await persistEntries(updatedEntries, '替换记忆');
     logMemory('替换记忆', `${target.id}: ${oldText.slice(0, 30)} → ${newContent.slice(0, 30)}`);
     return { success: true, message: `已替换记忆: ${target.id}` };
   });
@@ -962,8 +967,7 @@ export async function removeEntryById(id: string): Promise<{ success: boolean; m
  * M8: 使用写入锁串行化 */
 export async function clearAll(): Promise<void> {
   return withWriteLock(async () => {
-    _entriesCache = [];
-    await writeMemoryFile('', '清空全部记忆');
+    await persistEntries([], '清空全部记忆');
     logMemory('清空', '所有记忆已删除');
   });
 }

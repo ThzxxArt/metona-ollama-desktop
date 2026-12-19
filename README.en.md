@@ -140,6 +140,8 @@
 > **0.18.44** hardens settings/model async paths: concurrent `loadModels` only applies the latest list, and clear-history, connection-config read, workspace switch, and SearXNG-open failures notify or recover. Upgrades in place from 0.18.43.
 >
 > **0.18.45** improves input prompt cache hit rate: date/memory/summaries/workspace/runtime move to the user tail, full history is kept within budget, history cap rises 30→200, and MCP tools are sorted by name. Upgrades in place from 0.18.44.
+>
+> **0.18.46** fixes memory consistency and timeouts: failed MEMORY.md writes no longer pollute the cache, add/replace clone before persisting, clearAll clears embeddings, hits flush reads the latest cache, and disabled HTTP timeout is honored for video fetch. Upgrades in place from 0.18.45.
 
 ## Screenshots
 
@@ -163,11 +165,11 @@ Get the latest packages from [Releases](https://github.com/ThzxxArt/metona-ollam
 
 | Platform | Artifact | Notes |
 |---|---|---|
-| Windows x64 | `Metona.Ollama.Setup.v0.18.45.exe` | NSIS; unsigned, SmartScreen may warn |
-| Linux x64 | `Metona.Ollama.v0.18.45-x86_64.AppImage` | Portable; `chmod +x` then run |
-| Linux x64 | `metona-ollama_0.18.45_amd64.deb` | Debian / Ubuntu |
-| macOS x64 | `Metona.Ollama.v0.18.45-mac-x64.zip` | Unsigned, not notarized |
-| macOS arm64 | `Metona.Ollama.v0.18.45-mac-arm64.zip` | Apple Silicon |
+| Windows x64 | `Metona.Ollama.Setup.v0.18.46.exe` | NSIS; unsigned, SmartScreen may warn |
+| Linux x64 | `Metona.Ollama.v0.18.46-x86_64.AppImage` | Portable; `chmod +x` then run |
+| Linux x64 | `metona-ollama_0.18.46_amd64.deb` | Debian / Ubuntu |
+| macOS x64 | `Metona.Ollama.v0.18.46-mac-x64.zip` | Unsigned, not notarized |
+| macOS arm64 | `Metona.Ollama.v0.18.46-mac-arm64.zip` | Apple Silicon |
 
 Each release includes `SHA256SUMS.txt`. On macOS, if Gatekeeper blocks the app:
 
@@ -331,8 +333,8 @@ Stack: Electron 45 · TypeScript 6.0 · Vite 8 · Vitest 5 · `node:sqlite` · z
 ## Release
 
 ```bash
-git tag v0.18.45
-git push origin v0.18.45
+git tag v0.18.46
+git push origin v0.18.46
 ```
 
 GitHub Actions builds Windows / Linux / macOS artifacts, writes `SHA256SUMS.txt`, and creates the release.
