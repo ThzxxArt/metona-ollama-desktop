@@ -450,12 +450,40 @@ describe('web_fetch 重试与浏览器回退', () => {
     expect(r.method).toBe('browser(fallback)');
   });
 
-  it('所有 fetch 失败且浏览器失败返回组合错误', async () => {
+  it('所有 fetch 失败且浏览器失败返回组合错误并保留最后错误', async () => {
     fetchMock.mockRejectedValue(new Error('ECONNREFUSED'));
     h.browserOpen.mockResolvedValue({ success: false });
     const r = await handleWebFetch({ url: 'https://example.com/all-fail', retry: false });
     expect(r.success).toBe(false);
     expect(String(r.error)).toContain('fetch 和浏览器渲染均失败');
+    expect(String(r.error)).toContain('ECONNREFUSED');
+  });
+
+  it('重定向后解析到内网的 SSRF 错误不重试也不回退浏览器', async () => {
+    fetchMock.mockRejectedValue(new Error('域名 evil.test 解析到内网地址 127.0.0.1'));
+    const r = await handleWebFetch({ url: 'https://example.com/redirect-private' });
+    expect(r.success).toBe(false);
+    expect(String(r.error)).toContain('安全拦截');
+    expect(String(r.error)).toContain('内网地址');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(h.browserOpen).not.toHaveBeenCalled();
+  });
+
+  it('超时后浏览器回退失败时保留超时错误', async () => {
+    fetchMock.mockRejectedValue(new Error('请求超时 (5s)'));
+    h.browserOpen.mockResolvedValue({ success: false });
+    const r = await handleWebFetch({ url: 'https://example.com/timeout-fail', retry: false });
+    expect(r.success).toBe(false);
+    expect(String(r.error)).toContain('请求超时');
+  });
+
+  it('短拦截页浏览器失败后不重复尝试第二次浏览器回退', async () => {
+    const html = `<html><body>challenge-platform ${'x'.repeat(80)}</body></html>`;
+    fetchMock.mockResolvedValueOnce(makeResponse(html));
+    h.browserOpen.mockResolvedValue({ success: false });
+    const r = await handleWebFetch({ url: 'https://example.com/short-blocked', retry: false });
+    expect(r.success).toBe(true);
+    expect(h.browserOpen).toHaveBeenCalledTimes(1);
   });
 
   it('网络错误在最后一次尝试后回退浏览器', async () => {
@@ -477,12 +505,13 @@ describe('web_fetch 重试与浏览器回退', () => {
     expect(h.browserClose).toHaveBeenCalled();
   });
 
-  it('浏览器提取为空时不缓存并返回失败', async () => {
+  it('浏览器提取为空时不缓存并返回失败（保留 HTTP 状态）', async () => {
     vi.useFakeTimers();
     fetchMock.mockResolvedValueOnce(makeResponse('x', { status: 403, contentType: 'text/html' }));
     h.browserExtract.mockResolvedValueOnce({ success: true, text: '' });
     const r = await advanceUntilSettled(handleWebFetch({ url: 'https://example.com/browser-empty' }));
     expect(r.success).toBe(false);
+    expect(String(r.error)).toContain('HTTP 403');
   });
 
   it('浏览器回退结果命中缓存', async () => {
@@ -901,6 +930,9 @@ describe('web_search SearXNG 深度边界', () => {
     expect(String(second.formatted)).toContain('brave');
     const searchCalls = fetchMock.mock.calls.filter((c) => String(c[0]).includes('searx.example/search'));
     expect(searchCalls).toHaveLength(1);
+    // 自动抓取详情页也缓存，第二次搜索不再重复请求同一结果页
+    const detailCalls = fetchMock.mock.calls.filter((c) => String(c[0]) === 'https://cache.test/1');
+    expect(detailCalls).toHaveLength(1);
 
     h.settings.set('searxng_engines', 'google');
     const changed = await handleWebSearch({ query: 'cache-searxng', max_results: 1, enhance_snippets: false });
@@ -916,6 +948,22 @@ describe('web_search SearXNG 深度边界', () => {
     expect(r.success).toBe(false);
     expect(String(r.error)).toContain('SearXNG API 地址格式不正确');
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('旧明文 Key 仅在加密持久化成功时清理 SQLite', async () => {
+    h.settings.set('searxng_auth_key', 'legacy-secret');
+    h.secretKey = '';
+    h.setSearchKey.mockResolvedValueOnce({ success: true, persisted: false, error: 'no safeStorage' } as never);
+    mockSearxngJson({
+      results: [{ title: 'legacy', url: 'https://legacy.test/1', content: 'ok', engine: 'bing' }],
+    });
+    const r = await handleWebSearch({ query: 'legacy-migrate', max_results: 1, enhance_snippets: false });
+    expect(r.success).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(h.setSearchKey).toHaveBeenCalledWith('legacy-secret');
+    expect(h.saveSetting).not.toHaveBeenCalledWith('searxng_auth_key', '');
+    const init = fetchMock.mock.calls[0][1] as { headers: Record<string, string> };
+    expect(init.headers.Authorization).toBe('Bearer legacy-secret');
   });
 
   it.each([401, 403])('HTTP %s 返回认证失败提示', async (status) => {

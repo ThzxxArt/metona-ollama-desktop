@@ -1,4 +1,4 @@
-# 架构说明（0.19.4）
+# 架构说明（0.19.5）
 
 ## 1. 分层
 
@@ -136,6 +136,7 @@ INIT → THINKING → PARSING → EXECUTING → OBSERVING
   - 0.19.2 优化与修复：embedding 缓存按条目增量失效——新增或仅 importance/tags/pinned/type 更新不清理向量，正文编辑/删除/批量删除只调用 `db:deleteMemoryEmbeddings` 删除受影响 ID，TTL 仅移除过期条目 ID，缺失按 ID 删除能力或删除失败时回退全量清理，`clearAll`/备份恢复/工作空间切换（`initMemoryFile({ resetEmbeddings: true })`）清空全局 embedding 缓存（数据库缓存无工作空间列，避免相同 ID 跨空间或恢复后旧 ID 误命中）；缺失向量最多 4 路并发调用 `/api/embed`（单条失败不影响其他条目）；第 11 条之后的 rule/preference/pinned 仍参与关键词评分；`formatMemoryContext` 按 ID 去重并跳过空白；标签参与安全扫描并统一以 `untagged` 作为空标签回退；面板添加支持标签输入；memory 工具 search limit 钳制 1-50。
   - 0.19.3 网络搜索与抓取：`web_fetch` 与内置四引擎统一经 `safe-http`（整包超时、4MB 上限、逐跳重定向、字符集解码）；`safe-http` 跨域重定向剥离 Authorization/Cookie/Proxy-Authorization，并补齐 IPv6 展开/IPv4-mapped/IPv4-compatible/NAT64/zone-id 私网判定；SearXNG 根地址/引擎列表/authType/authKey 规范化，JSON payload 严格校验、结果去 HTML 标签+实体解码、仅保留 http/https 且无内嵌凭据 URL、按 host 小写+路径大小写保留去重、稀疏分页继续翻页、空结果附带不可用引擎原因、401/403 认证提示；`web_fetch` 接受大小写 Content-Type、空类型 HTML 嗅探、单/双引号 charset、BOM 去除；HTML 数字实体支持完整 Unicode 码点；SearXNG 设置保存规范化 URL 并提示 Key 未持久化。
   - 0.19.4 搜索与抓取优化：SearXNG JSON 结果接入共享 5 分钟 LRU 缓存（key 包含 baseUrl/query/effectiveMax/timeRange/engines/language/safesearch，缓存命中保留 engineStats 与 `[缓存]` 标记）；SearXNG 默认语言修正为空（自动检测）；`htmlToMarkdown` 先提取 `<pre>` 代码块为占位符再处理内联 `<code>`，还原时保留缩进且不重复反引号；`computeRelevance` 支持单字中文与数字词；`web_fetch extract_mode` 大小写不敏感；SearXNG 保存成功显示 toast。
+  - 0.19.5 搜索与抓取增强：自动抓取详情页增加 5 分钟 LRU 内容缓存（最多 100 条，tryFetchOne 命中不再请求页面）；`web_fetch` 对重定向后解析到内网/禁止访问/非法协议/内嵌凭据等安全错误立即失败（不重试、不回退浏览器）；HTTP 403/429/502/503、超时、最终网络错误写入 lastError，浏览器回退失败时保留具体原因；短拦截页只尝试一次浏览器回退；空 Content-Type HTML 嗅探返回 `text/html`；SearXNG 旧明文 Key 仅在 `setSearchKey` 报告持久化成功时清除 SQLite（主进程迁移与渲染层加载两端修复），持久化失败保留旧值供下次启动重试。
 
 上下文预算（0.18.11）：
 
@@ -201,6 +202,7 @@ Harness 提示词分层（0.18.9）：
 - 0.19.2 记忆系统优化：embedding 按条目增量失效与 4 路并发生成；工作空间切换/备份恢复清理全局向量；标签安全扫描与 untagged 回退；第 11 条之后全局记忆可搜索；面板添加标签；search limit 1-50；批量删除 embedding IPC。
 - 0.19.3 网络搜索与抓取深度修复：SearXNG 认证/地址/清洗/去重/分页/错误诊断增强；web_fetch 与内置搜索引擎统一 safe-http；跨域重定向剥离认证头与 IPv6 SSRF 加固；Content-Type/charset/BOM/HTML 嗅探与 Unicode 实体修复；SearXNG 配置保存规范化与 Key 持久化提示。
 - 0.19.4 搜索与抓取优化增强：SearXNG JSON 结果 5 分钟 LRU 缓存与配置维度缓存键；默认语言自动检测；Markdown `pre/code` 占位符保真；相关性单字中文/数字词；extract_mode 大小写；保存成功提示。
+- 0.19.5 搜索与抓取优化修复：自动抓取详情页 5 分钟缓存；web_fetch SSRF 错误立即失败与浏览器回退错误保留；短拦截页单次浏览器尝试；HTML 嗅探 content_type；SearXNG 旧明文 Key 迁移安全清理。
 
 ## 5. 工具系统
 

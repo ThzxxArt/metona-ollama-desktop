@@ -102,6 +102,30 @@ function browserCacheSet(url: string, text: string): void {
   _browserFetchCache.set(url, { text, time: Date.now() });
 }
 
+// ── 自动抓取结果缓存 ─────────────────────────────
+// 搜索缓存命中或重复查询时，避免再次抓取相同结果页
+const _autoFetchCache = new Map<string, { content: string; time: number }>();
+const AUTO_FETCH_CACHE_MAX = 100;
+const AUTO_FETCH_CACHE_TTL = 5 * 60 * 1000;
+
+function autoFetchCacheGet(url: string): string | null {
+  const entry = _autoFetchCache.get(url);
+  if (!entry) return null;
+  if (Date.now() - entry.time > AUTO_FETCH_CACHE_TTL) {
+    _autoFetchCache.delete(url);
+    return null;
+  }
+  return entry.content;
+}
+
+function autoFetchCacheSet(url: string, content: string): void {
+  if (_autoFetchCache.size >= AUTO_FETCH_CACHE_MAX) {
+    const firstKey = _autoFetchCache.keys().next().value;
+    if (firstKey !== undefined) _autoFetchCache.delete(firstKey);
+  }
+  _autoFetchCache.set(url, { content, time: Date.now() });
+}
+
 // ── 反爬请求头 ────────────────────────────────────
 const UA_POOL = [
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
@@ -343,6 +367,7 @@ export async function handleWebFetch(params: {
 
       if (safe.status < 200 || safe.status >= 300) {
         if (BROWSER_FALLBACK_STATUSES.has(safe.status) && BROWSER_FALLBACK_ENABLED) {
+          lastError = `HTTP ${safe.status}`;
           sendLog('warn', `🌐 web_fetch HTTP ${safe.status}，触发浏览器回退`, url);
           break;
         }
@@ -384,7 +409,9 @@ export async function handleWebFetch(params: {
         text = extractMode === 'markdown' ? htmlToMarkdown(text) : htmlToText(text);
       }
 
+      let blockedBrowserAttempted = false;
       if (blocked && BROWSER_FALLBACK_ENABLED) {
+        blockedBrowserAttempted = true;
         sendLog('warn', `🌐 web_fetch 检测到拦截页`, '自动回退浏览器渲染');
         const browserResult = await browserFallback(url, maxChars);
         if (browserResult) {
@@ -403,7 +430,7 @@ export async function handleWebFetch(params: {
       }
 
       // ── SPA/短内容自动升级到浏览器渲染 ──
-      if (isHTML && text.length < SHORT_CONTENT_THRESHOLD && BROWSER_FALLBACK_ENABLED) {
+      if (isHTML && text.length < SHORT_CONTENT_THRESHOLD && BROWSER_FALLBACK_ENABLED && !blockedBrowserAttempted) {
         sendLog('info', `🌐 web_fetch 内容过短(${text.length}字符)`, `自动升级到浏览器渲染: ${url}`);
         const browserResult = await browserFallback(url, maxChars);
         if (browserResult) {
@@ -435,7 +462,7 @@ export async function handleWebFetch(params: {
         success: true,
         url: safe.url,
         content: text,
-        content_type: contentType || 'text/plain',
+        content_type: contentType || (isHTML ? 'text/html' : 'text/plain'),
         status: safe.status,
         truncated: truncated || safe.truncated,
         length: text.length,
@@ -451,7 +478,10 @@ export async function handleWebFetch(params: {
       if (errMsg.includes('响应超过')) {
         return { success: false, error: '页面过大 (超过 10MB)，已中止下载' };
       }
-      if (errMsg.includes('禁止访问') || errMsg.includes('重定向')) {
+      if (/禁止访问|解析到内网|内网地址|不允许的协议|内嵌账号密码|无效 URL/.test(errMsg)) {
+        return { success: false, error: errMsg.startsWith('安全拦截') ? errMsg : `安全拦截: ${errMsg}` };
+      }
+      if (errMsg.includes('重定向')) {
         return { success: false, error: errMsg };
       }
       if (isTimeout && attempt < maxAttempts - 1) {
@@ -460,6 +490,7 @@ export async function handleWebFetch(params: {
       }
       if (isTimeout) {
         // 超时 → 浏览器回退
+        lastError = `请求超时 (${HTTP_TIMEOUT > 0 ? HTTP_TIMEOUT / 1000 : '∞'}s)`;
         sendLog('warn', `🌐 web_fetch 超时，触发浏览器回退`, url);
         break;
       }
@@ -468,6 +499,7 @@ export async function handleWebFetch(params: {
         lastError = errMsg + '（将重试）';
         continue;
       }
+      lastError = errMsg;
       // 最后一次也失败了 → 浏览器回退
       if (BROWSER_FALLBACK_ENABLED) {
         sendLog('warn', `🌐 web_fetch 所有 fetch 均失败(${errMsg})，触发浏览器回退`, url);
@@ -557,8 +589,9 @@ async function handleWebSearchSearxng(
       authKey = legacyKey;
       void getOllamaSecretStore()
         .setSearchKey(legacyKey)
-        .then(() => {
-          saveSetting('searxng_auth_key', '');
+        .then((result) => {
+          // 仅当加密持久化成功时清除 SQLite 旧明文；持久化失败保留旧值，下次启动可重试迁移。
+          if (result.success && result.persisted) saveSetting('searxng_auth_key', '');
         })
         .catch(() => {});
     }
@@ -1185,12 +1218,21 @@ async function applyAutoFetch(
   const tryFetchOne = async (url: string, title: string): Promise<boolean> => {
     // 已成功抓取过就视为成功，不能计入失败数。
     if (fetchedUrls.has(url)) return true;
+    const cachedContent = autoFetchCacheGet(url);
+    if (cachedContent) {
+      fetched.push({ url, title, content: cachedContent });
+      fetchedUrls.add(url);
+      sendLog('debug', `  ✅ ${title.slice(0, 40)} (缓存命中 ${cachedContent.length} 字)`);
+      return true;
+    }
     try {
       const fetchResult = await handleWebFetch({ url, retry: false, max_chars: AUTO_FETCH_MAX_CHARS });
       if (fetchResult.success && fetchResult.content) {
-        fetched.push({ url, title, content: String(fetchResult.content) });
+        const content = String(fetchResult.content);
+        fetched.push({ url, title, content });
         fetchedUrls.add(url);
-        sendLog('debug', `  ✅ ${title.slice(0, 40)} (${String(fetchResult.content).length} 字)`);
+        autoFetchCacheSet(url, content);
+        sendLog('debug', `  ✅ ${title.slice(0, 40)} (${content.length} 字)`);
         return true;
       } else {
         sendLog('warn', `  ❌ ${title.slice(0, 50)} — ${fetchResult.error || '无内容'}`);

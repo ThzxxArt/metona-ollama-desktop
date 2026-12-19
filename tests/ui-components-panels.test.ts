@@ -1369,6 +1369,20 @@ describe('searxng-modal', () => {
     expect(el<HTMLInputElement>('#toggleSearxngEnabled').checked).toBe(true);
   });
 
+  it('旧明文 Key 加密持久化失败时不清理 SQLite', async () => {
+    hoisted.getSetting.mockImplementation(async (key: string, def: unknown) =>
+      key === 'searxng_auth_key' ? 'legacy-key' : def,
+    );
+    hoisted.setSearxngKey.mockResolvedValueOnce({
+      success: true,
+      hasKey: true,
+      error: '安全存储不可用',
+    } as never);
+    await loadSearxngConfig(state.get(KEYS.DB) as never);
+    expect(hoisted.setSearxngKey).toHaveBeenCalledWith('legacy-key');
+    expect(hoisted.saveSetting).not.toHaveBeenCalledWith('searxng_auth_key', '');
+  });
+
   it('打开时配置读取失败仍显示面板并提示', async () => {
     hoisted.getSetting.mockRejectedValueOnce(new Error('db down'));
     el('#btnSearxng').click();

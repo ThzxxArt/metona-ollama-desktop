@@ -63,8 +63,11 @@ export async function loadSearxngConfig(db: ChatDB): Promise<void> {
   if (legacyAuthKey) {
     const bridge = window.metonaDesktop?.ollama;
     if (bridge?.setSearxngKey) {
-      await bridge.setSearxngKey(legacyAuthKey);
-      await db.saveSetting('searxng_auth_key', '');
+      const result = await bridge.setSearxngKey(legacyAuthKey);
+      // 只有加密持久化成功才清除 SQLite 旧明文；不可用时保留，下次启动重试迁移。
+      if (result?.success !== false && !result?.error) {
+        await db.saveSetting('searxng_auth_key', '');
+      }
     }
   }
   searxngConfig.auth_key = '';
