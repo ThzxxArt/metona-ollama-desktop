@@ -228,6 +228,7 @@ describe('LLM 压缩', () => {
     const out = await compressWithLLM(messages, api, 'model');
     expect(out.some((m) => m.compressed)).toBe(true);
     expect(out.length).toBeLessThan(messages.length);
+    expect(out.some((m) => m.role === 'system')).toBe(false);
   });
 
   it('消息太少跳过压缩', async () => {

@@ -224,7 +224,11 @@ export async function compressWithLLM(
     .filter(Boolean)
     .join('\n\n');
 
-  const result: OllamaMessage[] = [{ role: 'system', content: mergedSystemContent }, ...head, summaryMsg, ...tail];
+  const result: OllamaMessage[] = [];
+  if (mergedSystemContent.trim()) {
+    result.push({ role: 'system', content: mergedSystemContent });
+  }
+  result.push(...head, summaryMsg, ...tail);
   reorderSystemMessagesForPrefixCaching(result);
 
   const beforeTokens = estimateTokens(messages.map((m) => m.content || '').join(''));

@@ -207,6 +207,14 @@ export function mergeConsecutiveMessages(messages: OllamaMessage[]): OllamaMessa
       msg.role === 'system' ||
       msg.ephemeral ||
       msg.compressed ||
+      msg.images?.length ||
+      last.images?.length ||
+      msg.thinking ||
+      last.thinking ||
+      msg.reasoning_content ||
+      last.reasoning_content ||
+      msg.tool_name ||
+      last.tool_name ||
       last.role !== msg.role ||
       last.ephemeral ||
       last.compressed ||

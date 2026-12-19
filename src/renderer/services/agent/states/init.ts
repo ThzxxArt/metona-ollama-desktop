@@ -22,6 +22,7 @@ import {
   loadSessionSummaries,
   formatSessionSummariesForContext,
   clearCheckpoints,
+  resetTokenUsageTrend,
 } from '../../context-manager.js';
 import { clearToolCache } from '../tool-planning.js';
 import { isAborted } from '../runtime.js';
@@ -43,6 +44,7 @@ export async function handleInit(
   clearToolCache();
   resetAllSafetyState();
   resetTokenBudget();
+  resetTokenUsageTrend();
   setTokenBudgetNumCtx(getEffectiveNumCtx());
   clearCheckpoints();
 

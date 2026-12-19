@@ -18,7 +18,11 @@ const _compressedContentHashes = new Set<string>();
 const MAX_COMPRESSED_HASHES = 100;
 
 export function computeMessagesHash(messages: OllamaMessage[]): string {
-  const content = messages.map((m) => `${m.role}:${(m.content || '').slice(0, 200)}`).join('|');
+  // 使用完整内容（含附件/工具调用数量），不能只看前 200 字符：
+  // 否则前缀相同、后缀不同的消息批次会误判为“已压缩”而跳过压缩。
+  const content = messages
+    .map((m) => `${m.role}:${m.content || ''}:${m.images?.length || 0}:${m.tool_calls?.length || 0}`)
+    .join('|');
   return djb2Hash(content);
 }
 
@@ -72,6 +76,15 @@ export function resetTokenUsageTrend(): void {
 }
 
 export function predictContextOverflow(numCtx: number): ContextPrediction {
+  if (!Number.isFinite(numCtx) || numCtx <= 0) {
+    return {
+      level: 'safe',
+      currentUsage: 0,
+      predictedUsage: 0,
+      turnsToOverflow: -1,
+      message: '',
+    };
+  }
   const currentTokens = _tokenUsageTrend.length > 0 ? _tokenUsageTrend[_tokenUsageTrend.length - 1].tokens : 0;
   const currentUsage = currentTokens / numCtx;
 

@@ -28,6 +28,7 @@ import {
   getCompressionHistory,
   isAlreadyCompressed,
   markAsCompressed,
+  computeMessagesHash,
   recordActualTokens,
   getAverageCompressionRatio,
 } from '../src/renderer/services/context/tokenizer.js';
@@ -341,6 +342,27 @@ describe('metrics 分支', () => {
         msg('user', 'f'.repeat(4000)),
       ]).length,
     ).toBeGreaterThan(1);
+  });
+
+  it('合并消息不丢失图片、thinking 与 tool_name', () => {
+    expect(mergeConsecutiveMessages([msg('user', 'a', { images: ['img'] }), msg('user', 'b')])).toHaveLength(2);
+    expect(mergeConsecutiveMessages([msg('assistant', 'a', { thinking: 't' }), msg('assistant', 'b')])).toHaveLength(2);
+    expect(mergeConsecutiveMessages([msg('user', 'a'), msg('user', 'b'), msg('user', 'c')])).toHaveLength(1);
+  });
+
+  it('消息哈希使用完整内容，长前缀相同也不误判已压缩', () => {
+    const prefix = 'x'.repeat(250);
+    const a = [msg('user', `${prefix}-A`)];
+    const b = [msg('user', `${prefix}-B`)];
+    expect(computeMessagesHash(a)).not.toBe(computeMessagesHash(b));
+    markAsCompressed(a);
+    expect(isAlreadyCompressed(a)).toBe(true);
+    expect(isAlreadyCompressed(b)).toBe(false);
+  });
+
+  it('predictContextOverflow 对非法 numCtx 安全返回', () => {
+    expect(predictContextOverflow(0).level).toBe('safe');
+    expect(predictContextOverflow(-1).turnsToOverflow).toBe(-1);
   });
 
   it('压缩策略所有分支', () => {

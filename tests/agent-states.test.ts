@@ -15,6 +15,7 @@ const hoisted = vi.hoisted(() => ({
   buildContext: vi.fn((messages: unknown[]) => [...messages]),
   shouldAutoCompress: vi.fn(() => false),
   resetTokenBudget: vi.fn(),
+  resetTokenUsageTrend: vi.fn(),
   setTokenBudgetNumCtx: vi.fn(),
   loadSessionSummaries: vi.fn(() => []),
   formatSessionSummariesForContext: vi.fn(() => ''),
@@ -43,6 +44,7 @@ vi.mock('../src/renderer/services/context-manager.js', () => ({
   buildContext: hoisted.buildContext,
   shouldAutoCompress: hoisted.shouldAutoCompress,
   resetTokenBudget: hoisted.resetTokenBudget,
+  resetTokenUsageTrend: hoisted.resetTokenUsageTrend,
   setTokenBudgetNumCtx: hoisted.setTokenBudgetNumCtx,
   loadSessionSummaries: hoisted.loadSessionSummaries,
   formatSessionSummariesForContext: hoisted.formatSessionSummariesForContext,
@@ -539,6 +541,7 @@ describe('handleInit', () => {
     ];
     const ctx = makeCtx({ state: S.INIT });
     await handleInit(ctx, api as never, 'm', callbacks(), 'hello', ['pic'], history, session);
+    expect(hoisted.resetTokenUsageTrend).toHaveBeenCalled();
     expect(ctx.messages[0].role).toBe('system');
     expect(ctx.messages[0].content).toContain('安全规则');
     expect(ctx.messages[0].content).toContain('[Harness 执行协议]');
