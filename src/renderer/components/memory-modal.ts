@@ -107,8 +107,7 @@ export function initMemoryModal(): void {
   const sortSelect = overlay.querySelector('#memorySort') as HTMLSelectElement;
   sortSelect.addEventListener('change', () => {
     const value = sortSelect.value;
-    sortMode =
-      value === 'importance' || value === 'updated' || value === 'created' ? value : 'group';
+    sortMode = value === 'importance' || value === 'updated' || value === 'created' ? value : 'group';
     void renderList();
   });
 
@@ -131,7 +130,11 @@ export function initMemoryModal(): void {
       if (button.classList.contains('memory-item-delete')) {
         if (await showConfirm(`确定删除这条记忆？\n\n${entry.content.slice(0, 100)}`, '删除记忆')) {
           // 按 ID 精确删除，避免子串误匹配
-          await removeEntryById(id);
+          const result = await removeEntryById(id);
+          if (!result.success) {
+            showToast(`删除记忆失败: ${result.message}`, 'error');
+            return;
+          }
           await renderList();
           showToast('记忆已删除', 'info', 1500);
         }
@@ -239,6 +242,7 @@ async function renderList(): Promise<void> {
     if (requestId !== memoryRenderSeq) return;
     listEl.innerHTML = `<div style="text-align:center;padding:20px;color:var(--text-muted);">加载失败: ${escapeHtml((err as Error).message)}</div>`;
     if (statsEl) statsEl.textContent = '';
+    footerEl.textContent = '';
     return;
   }
   // 打开/添加/删除可能并发触发刷新；只允许最新一次结果更新列表。
@@ -320,6 +324,7 @@ async function openAddDialog(): Promise<void> {
     defaultValue: '5',
     placeholder: '5',
   });
+  if (importanceStr === null) return;
   const importance = Math.min(10, Math.max(1, parseInt(importanceStr || '5') || 5));
 
   try {

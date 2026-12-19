@@ -439,9 +439,11 @@ export async function backupMemoryBeforeRestore(): Promise<{ path?: string; exis
 export async function writeMemoryFromBackup(memory: string): Promise<void> {
   const access = window.metonaDesktop?.memoryAccess;
   if (!access) throw new Error('当前客户端不支持 MEMORY.md 写入，已取消恢复');
+  // 外部恢复绕过了 memory-service 的缓存与写入锁：写入前先丢弃缓存和待写回的访问统计，
+  // 失败时也保持缓存失效，避免旧条目覆盖刚恢复的内容。
+  invalidateMemoryCache();
   const result = await access.write(memory, '备份恢复');
   if (!result.success) throw new Error(result.error || '写入 MEMORY.md 失败');
-  // 外部恢复绕过了 memory-service 的缓存；立即失效，避免后续搜索/写回覆盖刚恢复的内容。
   invalidateMemoryCache();
 }
 

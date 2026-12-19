@@ -154,6 +154,8 @@
 > **0.18.51** hardens core runtime paths: invalid num_ctx falls back to default, metrics strictly check runId, trace fallback rebuilds non-array storage, MEMORY.md rejects duplicate IDs and avoids ID collisions, and session-summary restore normalizes entries. Upgrades in place from 0.18.50.
 >
 > **0.19.0** is the Memory System 2.0 major update: shared MEMORY.md format validation with atomic main-process writes, CJK bigram/IDF/tag/fuzzy + embedding hybrid retrieval, token-budgeted prompt injection, idempotent TTL decay and pinning, a searchable/filterable/editable memory panel, a memory-tool `update` action, session-fingerprinted extraction dedupe, and memory lifecycle settings. It keeps 0.18.x settings and legacy MEMORY.md compatibility, so it upgrades in place from 0.18.51.
+>
+> **0.19.1** hardens Memory System 2.0: blank queries no longer call embeddings, extraction ignores null/non-object entries without dropping valid ones, query matches keep result slots when many global memories exist, same-batch memory mutations are no longer deduplicated, editing old entries no longer reapplies historical TTL decay, BOM/CRLF MEMORY.md files are accepted without data loss, unsafe tag separators are sanitized, cancelling the memory-panel importance prompt no longer adds the entry, and imported memory settings refresh UI/state. Same-millisecond MEMORY.md backups get unique paths. Upgrades in place from 0.19.0.
 
 ## Screenshots
 
@@ -177,11 +179,11 @@ Get the latest packages from [Releases](https://github.com/ThzxxArt/metona-ollam
 
 | Platform | Artifact | Notes |
 |---|---|---|
-| Windows x64 | `Metona.Ollama.Setup.v0.19.0.exe` | NSIS; unsigned, SmartScreen may warn |
-| Linux x64 | `Metona.Ollama.v0.19.0-x86_64.AppImage` | Portable; `chmod +x` then run |
-| Linux x64 | `metona-ollama_0.19.0_amd64.deb` | Debian / Ubuntu |
-| macOS x64 | `Metona.Ollama.v0.19.0-mac-x64.zip` | Unsigned, not notarized |
-| macOS arm64 | `Metona.Ollama.v0.19.0-mac-arm64.zip` | Apple Silicon |
+| Windows x64 | `Metona.Ollama.Setup.v0.19.1.exe` | NSIS; unsigned, SmartScreen may warn |
+| Linux x64 | `Metona.Ollama.v0.19.1-x86_64.AppImage` | Portable; `chmod +x` then run |
+| Linux x64 | `metona-ollama_0.19.1_amd64.deb` | Debian / Ubuntu |
+| macOS x64 | `Metona.Ollama.v0.19.1-mac-x64.zip` | Unsigned, not notarized |
+| macOS arm64 | `Metona.Ollama.v0.19.1-mac-arm64.zip` | Apple Silicon |
 
 Each release includes `SHA256SUMS.txt`. On macOS, if Gatekeeper blocks the app:
 
@@ -345,8 +347,8 @@ Stack: Electron 45 · TypeScript 6.0 · Vite 8 · Vitest 5 · `node:sqlite` · z
 ## Release
 
 ```bash
-git tag v0.19.0
-git push origin v0.19.0
+git tag v0.19.1
+git push origin v0.19.1
 ```
 
 GitHub Actions builds Windows / Linux / macOS artifacts, writes `SHA256SUMS.txt`, and creates the release.

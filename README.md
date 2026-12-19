@@ -51,7 +51,7 @@
 - **更新检查**：启动后异步检查 GitHub Release，只提示，不静默安装。
 
 > [!WARNING]
-> **0.19.0** 重大版本：Memory v2 深度改版。新增共享 MEMORY.md 格式模块（主进程严格校验 + 原子写入）、混合检索与 Token 预算注入、幂等 TTL 衰减与置顶保护、编辑/置顶/搜索/筛选/排序记忆面板、记忆工具 update 动作、自动提取会话去重与记忆生命周期开关。兼容 0.18.x 设置与 MEMORY.md 旧格式，可直接覆盖 0.18.51。
+> **0.19.1** 记忆系统深度修复：修复空白查询触发 embedding、自动提取响应含 null 整批返回 0、大量全局记忆把相关事实挤出 limit、同批重复 memory 写操作被误去重、编辑旧记忆重复触发历史 TTL 衰减、BOM/CRLF MEMORY.md 校验与解析、标签分隔符破坏文件格式、面板取消重要性仍添加、导入设置后记忆开关未刷新等问题；主进程同毫秒备份不再互相覆盖，并新增 35 项记忆 v2 边界回归测试。可直接覆盖 0.19.0。
 
 ## 界面预览
 
@@ -75,11 +75,11 @@
 
 | 平台 | 产物 | 说明 |
 |---|---|---|
-| Windows x64 | `Metona.Ollama.Setup.v0.19.0.exe` | NSIS 安装包；未签名，SmartScreen 可能提示 |
-| Linux x64 | `Metona.Ollama.v0.19.0-x86_64.AppImage` | 免安装，`chmod +x` 后运行 |
-| Linux x64 | `metona-ollama_0.19.0_amd64.deb` | Debian / Ubuntu 安装包 |
-| macOS x64 | `Metona.Ollama.v0.19.0-mac-x64.zip` | 未签名、未公证 |
-| macOS arm64 | `Metona.Ollama.v0.19.0-mac-arm64.zip` | Apple Silicon |
+| Windows x64 | `Metona.Ollama.Setup.v0.19.1.exe` | NSIS 安装包；未签名，SmartScreen 可能提示 |
+| Linux x64 | `Metona.Ollama.v0.19.1-x86_64.AppImage` | 免安装，`chmod +x` 后运行 |
+| Linux x64 | `metona-ollama_0.19.1_amd64.deb` | Debian / Ubuntu 安装包 |
+| macOS x64 | `Metona.Ollama.v0.19.1-mac-x64.zip` | 未签名、未公证 |
+| macOS arm64 | `Metona.Ollama.v0.19.1-mac-arm64.zip` | Apple Silicon |
 
 每个 Release 附带 `SHA256SUMS.txt`。macOS 首次打开如被拦截，可在“系统设置 → 隐私与安全性”中允许，或执行：
 
@@ -256,8 +256,8 @@ npm start
 ## 发布
 
 ```bash
-git tag v0.19.0
-git push origin v0.19.0
+git tag v0.19.1
+git push origin v0.19.1
 ```
 
 GitHub Actions 会构建 Windows / Linux / macOS 产物，生成 `SHA256SUMS.txt` 并创建 Release。发布流程见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#发布)。

@@ -1,4 +1,4 @@
-# 测试指南（0.19.0）
+# 测试指南（0.19.1）
 
 ## 1. 分层
 
@@ -53,6 +53,8 @@
 | 回归 | 非法 num_ctx 回退、metrics runId、轨迹降级存储、记忆重复 ID/ID 冲突、摘要恢复规范化                                         | `tests/ui-components.test.ts`、`tests/agent-services.test.ts`、`tests/memory-service-io.test.ts`、`tests/context-modules.test.ts` |
 | 回归 | Memory v2 共享格式严格校验与主进程原子写入拒绝非法 MEMORY.md                                                              | `tests/memory-v2.test.ts`、`tests/ipc-memory.test.ts`     |
 | 回归 | 记忆混合检索、Token 预算注入、幂等 TTL / 置顶保护、编辑/搜索/筛选面板、自动提取会话去重、生命周期设置与备份格式校验        | `tests/memory-v2.test.ts`、`tests/ui-components-panels.test.ts`、`tests/agent-tool-registry.test.ts`、`tests/agent-tool-planning.test.ts` |
+| 回归 | Memory v2 深度边界：BOM/CRLF、条目外杂散内容、危险标签、搜索命中名额、空白查询、TTL 编辑基线、提取 null/中止/关闭、并发写、缓存 epoch、语义旧向量写回、初始化前缓存失效 | `tests/memory-v2-deep.test.ts` |
+| 回归 | 主进程同毫秒备份唯一、BOM/CRLF init 校验；同批 memory 写不去重、写后清理 memory 缓存；导入设置刷新记忆开关；非法 MEMORY 跳过与布尔 allowlist | `tests/ipc-memory.test.ts`、`tests/agent-engine-flow.test.ts`、`tests/settings-features.test.ts`、`tests/backup-v4.test.ts` |
 | E2E  | Playwright Electron：设置、连接、工具面板                                                                               | `tests/e2e/*.spec.ts`                                     |
 
 ## 2. 常用命令
@@ -76,12 +78,12 @@ xvfb-run -a npm run test:e2e
 
 ## 3. 当前基线
 
-- 测试文件：95
+- 测试文件：96
 - E2E 文件：2（`tests/e2e/app.spec.ts` 与 `tests/e2e/layout.spec.ts`）
-- 通过：2156（2 skipped，均为平台条件跳过）
+- 通过：2191（2 skipped，均为平台条件跳过）
 - 跳过：2
-- 单元覆盖率（全仓 `src/**/*.ts`）：statements 94.30% / branches 85.27% / functions 95.18% / lines 95.69%
-- E2E 合并后覆盖率：statements 97.92% / branches 86.53% / functions 95.81% / lines 98.24%
+- 单元覆盖率（全仓 `src/**/*.ts`）：statements 94.39% / branches 85.45% / functions 95.24% / lines 95.78%
+- E2E 合并后覆盖率：statements 97.94% / branches 86.70% / functions 95.87% / lines 98.26%
 
 ## 4. 覆盖率门槛
 

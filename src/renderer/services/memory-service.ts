@@ -36,6 +36,7 @@ import {
   applyTTLDecay,
   autoCleanEntries,
   extractTags,
+  getDecayBaselineStep,
   getMemoryStats,
   isDuplicateEntry,
   normalizeForDedup,
@@ -49,7 +50,13 @@ export type { MemoryStats } from './memory/lifecycle.js';
 export type { FormatMemoryContextOptions } from './memory/search.js';
 export { parseMemoryMd, validateMemoryMd, serializeMemoryMd } from '../../shared/memory-format.js';
 export { searchMemory, formatMemoryContext, selectGlobalMemories } from './memory/search.js';
-export { applyTTLDecay, normalizeForDedup, simpleSimilarity, getMemoryStats } from './memory/lifecycle.js';
+export {
+  applyTTLDecay,
+  normalizeForDedup,
+  simpleSimilarity,
+  getMemoryStats,
+  getDecayBaselineStep,
+} from './memory/lifecycle.js';
 
 // ═══════════════════════════════════════════════════════════════
 // 类型定义
@@ -194,6 +201,7 @@ function withWriteLock<T>(fn: () => Promise<T>): Promise<T> {
 let _entriesCache: MemoryEntry[] | null = null;
 let _hitsFlushTimer: ReturnType<typeof setTimeout> | null = null;
 let _cacheEpoch = 0;
+let _embeddingEpoch = 0;
 const HITS_FLUSH_INTERVAL = 60_000;
 
 /** 使条目缓存失效（memory:init 重建文件 / 工作空间切换 / 外部恢复后调用） */
@@ -240,8 +248,11 @@ async function persistEntries(entries: MemoryEntry[], reason?: string): Promise<
   }
   _entriesCache = entries;
   // 记忆内容变化后，旧的 embedding 向量不再对应当前文本，必须失效。
+  // 递增 epoch 可阻止并发中的旧语义检索在清理完成后又把旧向量写回缓存。
+  _embeddingEpoch++;
   try {
-    void window.metonaDesktop?.db?.clearMemoryEmbeddings().catch(() => {});
+    const pendingClear = window.metonaDesktop?.db?.clearMemoryEmbeddings?.();
+    if (pendingClear) await pendingClear;
   } catch {
     /* 缓存清理失败不影响记忆写入 */
   }
@@ -291,7 +302,8 @@ function cosineSimilarity(a: number[], b: number[]): number {
     nb += b[i] * b[i];
   }
   if (na === 0 || nb === 0) return 0;
-  return dot / (Math.sqrt(na) * Math.sqrt(nb));
+  const similarity = dot / (Math.sqrt(na) * Math.sqrt(nb));
+  return Number.isFinite(similarity) ? similarity : 0;
 }
 
 /**
@@ -307,6 +319,7 @@ async function semanticScores(
   const bridge = window.metonaDesktop;
   if (!bridge?.db) return new Map();
 
+  const embeddingEpoch = _embeddingEpoch;
   const queryResult = await api.embed(model, query);
   const queryVector = queryResult.embedding || queryResult.embeddings?.[0] || [];
   if (!queryVector.length) return new Map();
@@ -330,7 +343,9 @@ async function semanticScores(
         if (vector.length) {
           vectors.set(entry.id, vector);
           generated++;
-          void bridge.db.saveMemoryEmbedding(entry.id, model, vector).catch(() => {});
+          if (embeddingEpoch === _embeddingEpoch) {
+            void bridge.db.saveMemoryEmbedding(entry.id, model, vector).catch(() => {});
+          }
         }
       } catch {
         continue;
@@ -364,9 +379,11 @@ export async function getGlobalMemories(limit = 6): Promise<MemorySearchResult[]
 /** 搜索记忆（读取缓存 → 关键词/IDF + 语义混合 → 更新访问计数并调度延迟写回） */
 export async function search(query: string, limit = 0): Promise<MemorySearchResult[]> {
   try {
+    const trimmedQuery = String(query || '').trim();
+    if (!trimmedQuery) return [];
     maybeRunTTLDecay().catch(() => {}); // 非阻塞，失败不影响搜索
     const entries = await loadAllEntries();
-    let results = searchMemory(entries, query, 0, false);
+    let results = searchMemory(entries, trimmedQuery, 0, false);
 
     // ── 混合检索：关键词分数 + embedding 余弦相似度 ──
     const embeddingEnabled = state.get<boolean>('memoryEmbeddingEnabled', false);
@@ -374,7 +391,7 @@ export async function search(query: string, limit = 0): Promise<MemorySearchResu
     const api = state.get<OllamaAPI | null>(KEYS.API, null);
     if (embeddingEnabled && embeddingModel && api) {
       try {
-        const semantic = await semanticScores(entries, query, api, embeddingModel);
+        const semantic = await semanticScores(entries, trimmedQuery, api, embeddingModel);
         if (semantic.size > 0) {
           const merged = new Map(results.map((r) => [r.id, r]));
           for (const entry of entries) {
@@ -444,18 +461,25 @@ export async function addEntry(
 
     let entries = await loadAllEntries();
 
-    // 容量检查：先按生命周期规则淘汰低价值条目；如果全是受保护条目则拒绝新增。
+    // 容量检查：启用生命周期时先淘汰低价值条目；关闭时不做自动清理，仅提示手动处理。
     if (entries.length >= MAX_MEMORY_ENTRIES) {
-      const cleaned = autoCleanEntries(entries);
-      if (cleaned.evicted > 0) {
-        entries = cleaned.entries;
-        logMemory(
-          '容量清理',
-          `清理 ${cleaned.evicted} 条低价值记忆（上限 ${MAX_MEMORY_ENTRIES}），评分基于重要性+时间+访问`,
-        );
+      const ttlEnabled = state.get<boolean>('memoryTTLEnabled', true);
+      if (ttlEnabled) {
+        const cleaned = autoCleanEntries(entries);
+        if (cleaned.evicted > 0) {
+          entries = cleaned.entries;
+          logMemory(
+            '容量清理',
+            `清理 ${cleaned.evicted} 条低价值记忆（上限 ${MAX_MEMORY_ENTRIES}），评分基于重要性+时间+访问`,
+          );
+        }
       }
       if (entries.length >= MAX_MEMORY_ENTRIES) {
-        throw new Error(`记忆容量已满（${MAX_MEMORY_ENTRIES} 条），且剩余条目均受保护，请先手动删除`);
+        throw new Error(
+          ttlEnabled
+            ? `记忆容量已满（${MAX_MEMORY_ENTRIES} 条），且剩余条目均受保护，请先手动删除`
+            : `记忆容量已满（${MAX_MEMORY_ENTRIES} 条），记忆生命周期已关闭，请手动删除或开启生命周期`,
+        );
       }
     }
 
@@ -493,7 +517,10 @@ export async function addEntry(
 }
 
 /** 替换记忆（子串匹配；要求 oldText 至少 5 个字符） */
-export async function replaceEntry(oldText: string, newContent: string): Promise<{ success: boolean; message: string }> {
+export async function replaceEntry(
+  oldText: string,
+  newContent: string,
+): Promise<{ success: boolean; message: string }> {
   return withWriteLock(async () => {
     if (!oldText || oldText.length < 5) {
       return { success: false, message: 'old_text 不能为空且至少 5 个字符（提高精确度）' };
@@ -513,6 +540,9 @@ export async function replaceEntry(oldText: string, newContent: string): Promise
 
     const entries = await loadAllEntries();
     const oldTextNorm = normalizeForDedup(oldText);
+    if (!oldTextNorm) {
+      return { success: false, message: 'old_text 不能为空或仅包含空白字符' };
+    }
     const matches = entries.filter((e) => normalizeForDedup(e.content).includes(oldTextNorm));
 
     if (matches.length === 0) {
@@ -529,12 +559,14 @@ export async function replaceEntry(oldText: string, newContent: string): Promise
     if (isDuplicateEntry(entries, trimmedNew, target.id)) {
       return { success: false, message: '新内容与已有记忆重复，未执行替换' };
     }
+    const now = Date.now();
+    const baselineStep = getDecayBaselineStep(target, now);
     const updatedTarget: MemoryEntry = {
       ...target,
       content: trimmedNew,
       tags: target.tags.length === 0 ? extractTags(trimmedNew) : sanitizeTags(target.tags, 5),
-      updatedAt: Date.now(),
-      decayStep: undefined,
+      updatedAt: now,
+      ...(baselineStep > 0 ? { decayStep: baselineStep } : { decayStep: undefined }),
     };
     const updatedEntries = entries.map((e) => (e.id === target.id ? updatedTarget : e));
 
@@ -557,8 +589,12 @@ async function applyEntryPatch(
   patch: MemoryUpdatePatch,
   reason: string,
 ): Promise<MemoryUpdateResult> {
+  if (!patch || typeof patch !== 'object') {
+    return { success: false, message: '缺少更新字段' };
+  }
   const updated: MemoryEntry = { ...target };
   let changed = false;
+  let decayRelevantChange = false;
 
   if (patch.type !== undefined) {
     if (!VALID_TYPES.includes(patch.type)) {
@@ -587,7 +623,7 @@ async function applyEntryPatch(
         return { success: false, message: '新内容与已有记忆重复，未执行更新' };
       }
       updated.content = trimmed;
-      updated.decayStep = undefined;
+      decayRelevantChange = true;
       changed = true;
     }
   }
@@ -597,7 +633,7 @@ async function applyEntryPatch(
     const next = Number.isFinite(raw) ? Math.min(10, Math.max(1, Math.round(raw))) : updated.importance;
     if (next !== updated.importance) {
       updated.importance = next;
-      updated.decayStep = undefined;
+      decayRelevantChange = true;
       changed = true;
     }
   }
@@ -624,7 +660,14 @@ async function applyEntryPatch(
     return { success: true, message: '记忆未发生变化', entry: updated };
   }
 
-  updated.updatedAt = Date.now();
+  const now = Date.now();
+  updated.updatedAt = now;
+  if (decayRelevantChange) {
+    // 编辑内容/重要性后把历史 30 天步数记为已应用，避免下次 TTL 立刻按建条日期扣减一遍。
+    const baselineStep = getDecayBaselineStep(updated, now);
+    if (baselineStep > 0) updated.decayStep = baselineStep;
+    else delete updated.decayStep;
+  }
   const updatedEntries = entries.map((entry) => (entry.id === target.id ? updated : entry));
   const validation = validateMemoryMd(serializeMemoryMd(updatedEntries));
   if (!validation.valid) {
@@ -651,8 +694,11 @@ export async function updateEntry(oldText: string, patch: MemoryUpdatePatch): Pr
     if (!oldText || oldText.length < 5) {
       return { success: false, message: 'old_text 不能为空且至少 5 个字符（提高精确度）' };
     }
-    const entries = await loadAllEntries();
     const oldTextNorm = normalizeForDedup(oldText);
+    if (!oldTextNorm) {
+      return { success: false, message: 'old_text 不能为空或仅包含空白字符' };
+    }
+    const entries = await loadAllEntries();
     const matches = entries.filter((entry) => normalizeForDedup(entry.content).includes(oldTextNorm));
     if (matches.length === 0) {
       return {
@@ -678,9 +724,12 @@ export async function removeEntry(oldText: string): Promise<{ success: boolean; 
     if (!oldText || oldText.length < 5) {
       return { success: false, message: 'old_text 不能为空且至少 5 个字符（提高精确度）' };
     }
+    const oldTextNorm = normalizeForDedup(oldText);
+    if (!oldTextNorm) {
+      return { success: false, message: 'old_text 不能为空或仅包含空白字符' };
+    }
 
     const entries = await loadAllEntries();
-    const oldTextNorm = normalizeForDedup(oldText);
     const matches = entries.filter((e) => normalizeForDedup(e.content).includes(oldTextNorm));
 
     if (matches.length === 0) {
@@ -715,8 +764,13 @@ export async function removeEntries(oldTexts: string[]): Promise<{
     let failed = 0;
 
     const validTexts = oldTexts.filter((t) => {
-      if (!t || t.length < 5) {
-        results.push({ old_text: t || '(空)', matched: false, error: '至少 5 个字符' });
+      const normalized = normalizeForDedup(t || '');
+      if (!t || t.length < 5 || !normalized) {
+        results.push({
+          old_text: t || '(空)',
+          matched: false,
+          error: !t || t.length < 5 ? '至少 5 个字符' : '不能仅包含空白字符',
+        });
         failed++;
         return false;
       }
@@ -732,13 +786,19 @@ export async function removeEntries(oldTexts: string[]): Promise<{
 
     for (const oldText of validTexts) {
       const oldTextNorm = normalizeForDedup(oldText);
-      const matches = entries.filter((e) => !idsToDelete.has(e.id) && normalizeForDedup(e.content).includes(oldTextNorm));
+      const matches = entries.filter(
+        (e) => !idsToDelete.has(e.id) && normalizeForDedup(e.content).includes(oldTextNorm),
+      );
 
       if (matches.length === 0) {
         results.push({ old_text: oldText.slice(0, 50), matched: false, error: '未找到匹配' });
         failed++;
       } else if (matches.length > 1) {
-        results.push({ old_text: oldText.slice(0, 50), matched: false, error: `匹配到 ${matches.length} 条，需更精确` });
+        results.push({
+          old_text: oldText.slice(0, 50),
+          matched: false,
+          error: `匹配到 ${matches.length} 条，需更精确`,
+        });
         failed++;
       } else {
         idsToDelete.add(matches[0].id);
@@ -852,6 +912,17 @@ function fingerprintExtractionInput(messages: Array<{ role: string; content: str
     hash = ((hash << 5) + hash + tail.charCodeAt(i)) & 0x7fffffff;
   }
   return `${messages.length}:${hash.toString(36)}`;
+}
+
+/** 记录会话提取指纹；限制 Map 大小，避免长时间运行积累大量会话键。 */
+function rememberExtractionSignature(sessionId: string, signature: string): void {
+  if (_extractionSignatures.has(sessionId)) _extractionSignatures.delete(sessionId);
+  _extractionSignatures.set(sessionId, signature);
+  while (_extractionSignatures.size > 100) {
+    const oldest = _extractionSignatures.keys().next().value;
+    if (oldest === undefined) break;
+    _extractionSignatures.delete(oldest);
+  }
 }
 
 /** 取最近 15 轮构建提取文本，按对话轮次边界截取并限制总字符预算。 */
@@ -970,6 +1041,10 @@ export async function extractAndSaveMemories(
     logDebug('自动记忆提取已中止');
     return 0;
   }
+  if (!state.get<boolean>('memoryAutoExtract', true)) {
+    logDebug('自动记忆提取已关闭');
+    return 0;
+  }
 
   const userMsgs = messages.filter((m) => m.role === 'user');
   const assistantMsgs = messages.filter((m) => m.role === 'assistant');
@@ -1035,16 +1110,17 @@ export async function extractAndSaveMemories(
     const content = (response as { message?: { content?: string } })?.message?.content || '';
     const entries = parseMemoryExtractionResponse(content);
     if (!entries || entries.length === 0) {
-      if (options.sessionId) _extractionSignatures.set(options.sessionId, signature);
+      if (options.sessionId) rememberExtractionSignature(options.sessionId, signature);
       return 0;
     }
-    if (options.sessionId) _extractionSignatures.set(options.sessionId, signature);
+    if (options.sessionId) rememberExtractionSignature(options.sessionId, signature);
 
     let count = 0;
     const MAX_PER_EXTRACT = 2;
 
     for (const entry of entries) {
       if (count >= MAX_PER_EXTRACT) break;
+      if (!entry || typeof entry !== 'object') continue;
 
       const type = String(entry.type || '').toLowerCase();
       if (!['fact', 'preference'].includes(type)) {
@@ -1119,6 +1195,8 @@ export async function initMemoryFile(): Promise<{
   }
 
   try {
+    // 工作空间切换会调用 initMemoryFile；先同步丢弃旧工作空间缓存，避免初始化期间读到旧条目并写回新工作空间。
+    invalidateMemoryCache();
     const result = await bridge.memoryAccess.init();
     if (!result.success) {
       logWarn('MEMORY.md 初始化失败', result.error || '未知错误');

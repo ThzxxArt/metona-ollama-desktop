@@ -434,6 +434,16 @@ describe('备份 payload 校验', () => {
     expect(validateBackupMemory('')).toEqual({ memory: '' });
     expect(validateBackupMemory(undefined)).toEqual({ memory: '' });
     expect(validateBackupMemory('# METONA MEMORY\n')).toEqual({ memory: '# METONA MEMORY\n' });
+    expect(validateBackupMemory('broken memory content')).toEqual({
+      memory: '',
+      warning: expect.stringContaining('格式无效'),
+    });
+    expect(validateBackupMemory('# METONA MEMORY\ngarbage\n')).toEqual({
+      memory: '',
+      warning: expect.stringContaining('格式无效'),
+    });
+    const crlf = '\uFEFF# METONA MEMORY\r\n\r\n## fact | id: mem_20260101_001 | importance: 5 | tags: a\r\n内容\r\n';
+    expect(validateBackupMemory(crlf)).toEqual({ memory: crlf });
   });
 
   it('allowlist 不含任何 Key/Secret 键', () => {
@@ -442,6 +452,20 @@ describe('备份 payload 校验', () => {
     }
     expect(BACKUP_SETTING_KEYS).not.toContain('searxng_auth_key' as never);
     expect(BACKUP_SETTING_KEYS).not.toContain('mcp_servers' as never);
+    expect(BACKUP_SETTING_KEYS).toEqual(expect.arrayContaining(['memoryAutoExtract', 'memoryTTLEnabled']));
+  });
+
+  it('记忆生命周期开关按布尔 allowlist 校验，false 值不会丢失', () => {
+    const result = sanitizeBackupSettings([
+      { key: 'memoryAutoExtract', value: false },
+      { key: 'memoryTTLEnabled', value: false },
+      { key: 'memoryTTLEnabled', value: 'no' },
+    ]);
+    expect(result.accepted).toEqual([
+      { key: 'memoryAutoExtract', value: false },
+      { key: 'memoryTTLEnabled', value: false },
+    ]);
+    expect(result.rejected).toEqual(['memoryTTLEnabled']);
   });
 
   it('auto 主题在缺少 matchMedia 时安全回退到亮色', () => {

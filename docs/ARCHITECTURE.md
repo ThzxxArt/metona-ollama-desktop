@@ -1,4 +1,4 @@
-# 架构说明（0.19.0）
+# 架构说明（0.19.1）
 
 ## 1. 分层
 
@@ -132,6 +132,7 @@ INIT → THINKING → PARSING → EXECUTING → OBSERVING
   - 生命周期：TTL 使用 `decayStep` 记录已应用步数（幂等）；pinned 免疫衰减/清理；容量清理综合重要性、年龄与访问频率；`updateEntryById` / `setEntryPinned` / `memory update` 支持编辑与置顶。
   - 自动提取按会话记录对话指纹，避免同一对话重复调用 LLM；`memoryAutoExtract` / `memoryTTLEnabled` 可在设置中开关。
   - 记忆缓存按 epoch 失效：工作空间切换或备份恢复后忽略旧访问统计写回；写入串行化并清理 embedding 缓存；主 Agent 记忆写操作不命中工具缓存并在成功后清理 memory 工具缓存。
+  - 0.19.1 深度修复：`parseMemoryMd` / `validateMemoryMd` / `serializeMemoryMd` 统一处理 UTF-8 BOM 与 CRLF；严格校验拒绝条目外杂散内容；序列化清洗标签中的 `|`、`,`、控制字符并裁剪数量/长度；`searchMemory` 在 `limit` 下为查询命中至少保留一半名额，且 `search()` 对空白查询直接返回空；TTL 编辑后进行衰减基线刷新避免历史步数重复扣减；自动提取跳过 `null`/非对象条目并按会话指纹去重、受 `memoryAutoExtract` 服务层开关约束；`memory:init` 在开始初始化前同步丢弃旧缓存，`writeMemoryFromBackup` 写入前后均失效缓存并清访问统计写回；语义检索向量写回增加 embedding epoch 守卫；`memory:init`/`memory:backup` 同毫秒备份路径唯一。
 
 上下文预算（0.18.11）：
 
@@ -193,6 +194,7 @@ Harness 提示词分层（0.18.9）：
 - 压缩哈希使用完整内容；消息合并保留图片/thinking/tool_name；非法 numCtx 安全返回；无 system 输入不再生成空 system；每次 run 重置 token 趋势。
 - 非法 num_ctx 回退默认；metrics 严格 runId 归属；轨迹降级存储重建非数组；MEMORY.md 校验重复 ID 且 ID 不冲突；摘要备份恢复规范化。
 - 0.19.0 Memory v2：共享格式严格校验 + 主进程原子写入；Token 预算注入；幂等 TTL + 置顶保护；搜索/筛选/编辑/置顶记忆面板；会话去重自动提取；记忆生命周期设置；备份恢复格式校验与缓存失效。
+- 0.19.1 记忆 v2 深度修复：BOM/CRLF/条目外杂散内容格式边界、危险标签清洗、搜索命中名额保护、空白查询短路、自动提取 null/中止/开关、编辑后 TTL 基线、并发与缓存 epoch、备份路径唯一、导入设置刷新与面板失败处理。
 
 ## 5. 工具系统
 

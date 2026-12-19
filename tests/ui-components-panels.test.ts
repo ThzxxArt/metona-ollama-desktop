@@ -1047,6 +1047,7 @@ describe('memory-modal', () => {
     hoisted.loadAllEntries.mockRejectedValueOnce(new Error('read fail'));
     await openMemoryModal();
     expect(el('#memoryListSimple').textContent).toContain('加载失败: read fail');
+    expect(el('#memoryFooterSimple').textContent).toBe('');
     closeMemoryModal();
     expect(el('#memoryModal').style.display).toBe('none');
     el('#btnCloseMemoryModal').click();
@@ -1100,6 +1101,24 @@ describe('memory-modal', () => {
     await new Promise((r) => setTimeout(r, 10));
     expect(hoisted.toast).toHaveBeenCalledWith('删除记忆失败: disk full', 'error');
     expect(el('#memoryListSimple').textContent).toContain('要删除');
+
+    hoisted.showConfirm.mockResolvedValueOnce(true);
+    hoisted.removeEntryById.mockResolvedValueOnce({ success: false, message: '不存在' });
+    (el('#memoryListSimple .memory-item-delete') as HTMLElement).click();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(hoisted.toast).toHaveBeenCalledWith('删除记忆失败: 不存在', 'error');
+    expect(el('#memoryListSimple').textContent).toContain('要删除');
+  });
+
+  it('添加记忆：取消重要性输入不保存', async () => {
+    hoisted.loadAllEntries.mockResolvedValue([]);
+    await openMemoryModal();
+    hoisted.addEntry.mockClear();
+    hoisted.showPrompt.mockResolvedValueOnce('fact').mockResolvedValueOnce('应取消的内容').mockResolvedValueOnce(null);
+    el('#btnAddMemoryLg').click();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(hoisted.addEntry).not.toHaveBeenCalled();
+    closeMemoryModal();
   });
 
   it('旧列表响应不覆盖新列表', async () => {
@@ -1282,6 +1301,17 @@ describe('memory-modal', () => {
     (el('#memoryListSimple .memory-item-edit') as HTMLElement).click();
     await new Promise((r) => setTimeout(r, 20));
     expect(hoisted.toast).toHaveBeenCalledWith('编辑失败: disk full', 'error');
+
+    const { DuplicateEntryError } = await import('../src/renderer/services/memory-service.js');
+    hoisted.showPrompt
+      .mockResolvedValueOnce('fact')
+      .mockResolvedValueOnce('重复内容')
+      .mockResolvedValueOnce('5')
+      .mockResolvedValueOnce('');
+    hoisted.updateEntryById.mockRejectedValueOnce(new (DuplicateEntryError as new () => Error)());
+    (el('#memoryListSimple .memory-item-edit') as HTMLElement).click();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(hoisted.toast).toHaveBeenCalledWith('新内容与已有记忆重复', 'info', 2000);
   });
 });
 

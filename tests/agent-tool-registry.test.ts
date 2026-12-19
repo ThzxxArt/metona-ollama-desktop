@@ -236,6 +236,10 @@ describe('executeTool 分发', () => {
 describe('memory 工具', () => {
   it('search 缺少 query 返回错误，正常查询默认 limit=8', async () => {
     expect(await executeTool('memory', { action: 'search' })).toEqual({ success: false, error: '缺少 query 参数' });
+    expect(await executeTool('memory', { action: 'search', query: '   ' })).toEqual({
+      success: false,
+      error: '缺少 query 参数',
+    });
     hoisted.search.mockResolvedValue([{ id: 'm1' }]);
     const r = await executeTool('memory', { action: 'search', query: 'x' });
     expect(hoisted.search).toHaveBeenCalledWith('x', 8);
@@ -252,6 +256,9 @@ describe('memory 工具', () => {
     expect(r).toMatchObject({ success: true, id: 'm1', type: 'fact' });
     await executeTool('memory', { action: 'add', content: 'hello2' });
     expect(hoisted.addEntry).toHaveBeenLastCalledWith('fact', 'hello2', 5, []);
+    hoisted.addEntry.mockResolvedValue({ id: 'm2', type: 'fact', content: 'hello3' });
+    await executeTool('memory', { action: 'add', content: 'hello3', tags: 'a, b' });
+    expect(hoisted.addEntry).toHaveBeenLastCalledWith('fact', 'hello3', 5, ['a', 'b']);
   });
 
   it('add 重复内容返回软成功', async () => {

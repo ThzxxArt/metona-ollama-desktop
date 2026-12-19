@@ -178,15 +178,32 @@ export function searchMemory(
     return byPriority(a, b);
   });
 
-  const seen = new Set<string>();
-  const merged: MemorySearchResult[] = [];
-  for (const item of [...alwaysInclude, ...scored]) {
-    if (seen.has(item.id)) continue;
-    seen.add(item.id);
-    merged.push(item);
-  }
+  const seenScored = new Set<string>();
+  const uniqueScored = scored.filter((item) => {
+    if (seenScored.has(item.id)) return false;
+    seenScored.add(item.id);
+    return true;
+  });
 
-  const finalResults = limit > 0 ? merged.slice(0, limit) : merged;
+  let finalResults: MemorySearchResult[];
+  if (limit > 0) {
+    const max = Math.max(0, Math.floor(limit));
+    // 为查询命中结果保留至少一半名额，避免大量全局 rule/preference/pinned 把相关事实挤出 limit。
+    const globalReserve = Math.min(alwaysInclude.length, Math.floor(max / 2));
+    const scoredBudget = max - globalReserve;
+    const takeScored = Math.min(uniqueScored.length, scoredBudget);
+    const leftover = max - globalReserve - takeScored;
+    const takeGlobals = Math.min(alwaysInclude.length, globalReserve + leftover);
+    finalResults = [...alwaysInclude.slice(0, takeGlobals), ...uniqueScored.slice(0, takeScored)];
+  } else {
+    const seen = new Set<string>();
+    finalResults = [];
+    for (const item of [...alwaysInclude, ...uniqueScored]) {
+      if (seen.has(item.id)) continue;
+      seen.add(item.id);
+      finalResults.push(item);
+    }
+  }
 
   if (trackAccess) {
     for (const item of finalResults) {
@@ -210,7 +227,10 @@ export interface FormatMemoryContextOptions {
 export function sanitizeMemoryForContext(text: string): string {
   const cleaned = String(text || '')
     .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, ' ')
-    .replace(/<<<\s*TOOL_RESULT_(START|END)\b[^>]*>>>/gi, '[[TOOL_RESULT_$1_ESCAPED]]')
+    .replace(
+      /<<<\s*TOOL_RESULT_(START|END)\b[^>]*>>>/gi,
+      (_match, kind: string) => `[[TOOL_RESULT_${String(kind).toUpperCase()}_ESCAPED]]`,
+    )
     .replace(/\s+/g, ' ')
     .trim();
   return cleaned.length > 600 ? cleaned.slice(0, 600) + '…' : cleaned;
@@ -259,10 +279,7 @@ function buildContextText(selected: Record<string, MemorySearchResult[]>): strin
  * 将搜索结果格式化为系统提示词注入用的上下文文本。
  * 默认每类型最多 5 条，与 0.18 行为一致；传入 tokenBudget 时按优先级裁剪。
  */
-export function formatMemoryContext(
-  memories: MemorySearchResult[],
-  options: FormatMemoryContextOptions = {},
-): string {
+export function formatMemoryContext(memories: MemorySearchResult[], options: FormatMemoryContextOptions = {}): string {
   if (memories.length === 0) return '';
   const maxPerType = Math.max(1, options.maxPerType ?? 5);
   const grouped: Record<string, MemorySearchResult[]> = {};

@@ -530,4 +530,50 @@ describe('设置数据功能', () => {
     expect(hoisted.memoryWrite).not.toHaveBeenCalled();
     expect(hoisted.toast).toHaveBeenCalledWith(expect.stringContaining('MEMORY.md 恢复失败'), 'warning', 4000);
   });
+
+  it('导入记忆相关设置后同步刷新 state 与面板开关', async () => {
+    const select = document.querySelector('#selectMemoryEmbeddingModel') as HTMLSelectElement;
+    const option = document.createElement('option');
+    option.value = 'nomic';
+    select.appendChild(option);
+    bridge.db.getSetting.mockImplementation(async (key: string, defaultValue: unknown) => {
+      const values: Record<string, unknown> = {
+        memoryEmbeddingEnabled: true,
+        memoryEmbeddingModel: 'nomic',
+        memoryAutoExtract: false,
+        memoryTTLEnabled: false,
+      };
+      return key in values ? values[key] : defaultValue;
+    });
+    hoisted.decrypt.mockResolvedValueOnce({
+      backupVersion: 4,
+      sessions: [],
+      settings: [
+        { key: 'memoryEmbeddingEnabled', value: true },
+        { key: 'memoryEmbeddingModel', value: 'nomic' },
+        { key: 'memoryAutoExtract', value: false },
+        { key: 'memoryTTLEnabled', value: false },
+      ],
+    });
+    await importSessions('/tmp/backup.metona');
+
+    expect(state.get('memoryEmbeddingEnabled')).toBe(true);
+    expect(state.get('memoryEmbeddingModel')).toBe('nomic');
+    expect(state.get('memoryAutoExtract')).toBe(false);
+    expect(state.get('memoryTTLEnabled')).toBe(false);
+    expect((document.querySelector('#toggleMemoryEmbedding') as HTMLInputElement).checked).toBe(true);
+    expect((document.querySelector('#toggleMemoryAutoExtract') as HTMLInputElement).checked).toBe(false);
+    expect((document.querySelector('#toggleMemoryTTL') as HTMLInputElement).checked).toBe(false);
+    expect(select.value).toBe('nomic');
+  });
+
+  it('导入格式非法 MEMORY.md 时跳过写入并提示', async () => {
+    hoisted.decrypt.mockResolvedValueOnce({
+      sessions: [],
+      memory: '# METONA MEMORY\ngarbage\n',
+    });
+    await importSessions('/tmp/backup.metona');
+    expect(hoisted.memoryWrite).not.toHaveBeenCalled();
+    expect(hoisted.toast).toHaveBeenCalledWith(expect.stringContaining('格式无效'), 'warning', 4000);
+  });
 });

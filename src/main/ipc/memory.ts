@@ -29,6 +29,17 @@ async function atomicWriteFile(filePath: string, content: string): Promise<void>
   }
 }
 
+/** 生成唯一的 MEMORY.md 备份路径（同毫秒多次备份时追加序号，避免覆盖旧备份）。 */
+function getUniqueBackupPath(memoryPath: string): string {
+  const base = `${memoryPath}.bak-${Date.now()}`;
+  let candidate = base;
+  let suffix = 1;
+  while (fs.existsSync(candidate)) {
+    candidate = `${base}-${suffix++}`;
+  }
+  return candidate;
+}
+
 export function registerMemoryIPC(): void {
   handleTrusted('memory:read', async () => {
     const memoryPath = path.join(getWorkspaceDir(), MEMORY_FILE_NAME);
@@ -74,7 +85,7 @@ export function registerMemoryIPC(): void {
     const memoryPath = path.join(wsDir, MEMORY_FILE_NAME);
     try {
       if (!fs.existsSync(memoryPath)) return { success: true, existed: false };
-      const bakPath = `${memoryPath}.bak-${Date.now()}`;
+      const bakPath = getUniqueBackupPath(memoryPath);
       await fs.promises.copyFile(memoryPath, bakPath);
       sendLog('info', '🧠 MEMORY.md 已备份', `路径: ${bakPath}`);
       return { success: true, existed: true, path: bakPath };
@@ -111,7 +122,7 @@ export function registerMemoryIPC(): void {
         const validation = validateMemoryMd(content);
         result.valid = validation.valid;
         if (!result.valid) {
-          const bakPath = `${memoryPath}.bak-${Date.now()}`;
+          const bakPath = getUniqueBackupPath(memoryPath);
           await fs.promises.copyFile(memoryPath, bakPath);
           result.backedUp = bakPath;
           await atomicWriteFile(memoryPath, MEMORY_FILE_HEADER);

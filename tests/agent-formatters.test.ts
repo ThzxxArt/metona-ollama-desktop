@@ -148,6 +148,28 @@ describe('formatToolResultForModel 分支', () => {
     expect(out).toContain('❌');
   });
 
+  it('memory update 结果保留 entry 字段', () => {
+    const out = formatToolResultForModel('memory', {
+      success: true,
+      action: 'update',
+      message: '已更新记忆: m1',
+      entry: { id: 'm1', type: 'rule', content: '新内容', importance: 9, tags: ['t'], pinned: true },
+    });
+    expect(JSON.parse(out)).toMatchObject({
+      success: true,
+      action: 'update',
+      message: '已更新记忆: m1',
+      entry: { id: 'm1', type: 'rule', content: '新内容', importance: 9, pinned: true },
+    });
+    const failed = formatToolResultForModel('memory', {
+      success: false,
+      action: 'update',
+      message: '未找到记忆: m1',
+      error: '未找到记忆: m1',
+    });
+    expect(JSON.parse(failed)).toEqual({ success: false, error: '未找到记忆: m1' });
+  });
+
   it('memory 其他 action 走默认 JSON', () => {
     const out = formatToolResultForModel('memory', {
       success: true,

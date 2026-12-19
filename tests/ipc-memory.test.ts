@@ -151,4 +151,45 @@ describe('IPC memory', () => {
     );
     await expect(invoke('memory:init')).resolves.toMatchObject({ success: true, action: 'valid', valid: true });
   });
+
+  it('同毫秒连续备份生成不同路径且不覆盖旧备份', async () => {
+    const p = path.join(tmpDir, 'MEMORY.md');
+    fs.writeFileSync(p, 'first copy');
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(1700000000000);
+    try {
+      const first = (await invoke('memory:backup')) as { success: boolean; path: string };
+      fs.writeFileSync(p, 'second copy');
+      const second = (await invoke('memory:backup')) as { success: boolean; path: string };
+      expect(first.success).toBe(true);
+      expect(second.success).toBe(true);
+      expect(first.path).not.toBe(second.path);
+      expect(first.path).toMatch(/MEMORY\.md\.bak-1700000000000$/);
+      expect(second.path).toMatch(/MEMORY\.md\.bak-1700000000000-1$/);
+      expect(fs.readFileSync(first.path, 'utf-8')).toBe('first copy');
+      expect(fs.readFileSync(second.path, 'utf-8')).toBe('second copy');
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
+  it('BOM/CRLF 文件写入与 init 校验通过，且原子写入不残留临时文件', async () => {
+    const p = path.join(tmpDir, 'MEMORY.md');
+    const crlf =
+      '\uFEFF# METONA MEMORY\r\n\r\n## fact | id: mem_20260101_001 | importance: 8 | tags: a, b\r\n第一行\r\n第二行\r\n';
+    await expect(invoke('memory:write', crlf, 'crlf')).resolves.toEqual({ success: true });
+    expect(fs.readdirSync(tmpDir).some((name) => name.includes('.tmp-'))).toBe(false);
+    await expect(invoke('memory:init')).resolves.toMatchObject({ success: true, action: 'valid', valid: true });
+    expect(fs.readFileSync(p, 'utf-8')).toBe(crlf);
+  });
+
+  it('write 拒绝条目外杂散内容且不覆盖原文件', async () => {
+    const p = path.join(tmpDir, 'MEMORY.md');
+    const valid = '# METONA MEMORY\n\n## fact | id: mem_20260101_001 | importance: 5 | tags: a\n内容\n';
+    await expect(invoke('memory:write', valid)).resolves.toEqual({ success: true });
+    const invalid = '# METONA MEMORY\n\ngarbage outside entry\n';
+    const result = (await invoke('memory:write', invalid)) as { success: boolean; error?: string };
+    expect(result.success).toBe(false);
+    expect(result.error).toContain('格式校验失败');
+    expect(fs.readFileSync(p, 'utf-8')).toBe(valid);
+  });
 });

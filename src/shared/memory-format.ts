@@ -109,12 +109,43 @@ function clampImportance(value: number, fallback = 5): number {
   return Math.min(10, Math.max(1, Math.round(value)));
 }
 
+/** 统一处理 UTF-8 BOM 与 CRLF/CR 换行，避免 Windows 文件在解析/校验时被误判或写入 \r。 */
+function normalizeMemoryDocument(content: string): string {
+  return content.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+}
+
+/** 清洗单个标签：替换会破坏条目头格式的换行/竖线/逗号/控制字符，并限制长度。 */
+export function sanitizeMemoryTag(raw: unknown): string {
+  const text = typeof raw === 'string' ? raw : raw == null ? '' : String(raw);
+  return text
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/[|,]/g, ' ')
+    .replace(/[\u0000-\u001f\u007f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, MAX_MEMORY_TAG_CHARS)
+    .trim();
+}
+
+/** 清洗标签数组：去重、限制数量与长度；非数组或数量上限非法返回空数组。 */
+export function sanitizeMemoryTags(rawTags: unknown, maxCount = MAX_MEMORY_TAGS): string[] {
+  if (!Array.isArray(rawTags) || !Number.isFinite(maxCount) || maxCount <= 0) return [];
+  const unique: string[] = [];
+  for (const raw of rawTags) {
+    const tag = sanitizeMemoryTag(raw);
+    if (tag && !unique.includes(tag)) unique.push(tag);
+    if (unique.length >= maxCount) break;
+  }
+  return unique;
+}
+
 function normalizeEntryForSerialize(entry: MemoryEntry): MemoryEntry {
-  const tags = parseTags(entry.tags.join(', '));
+  const rawTags = Array.isArray(entry.tags) ? entry.tags : [];
+  const tags = sanitizeMemoryTags(rawTags, MAX_MEMORY_TAGS);
   return {
     ...entry,
     type: VALID_MEMORY_TYPES.includes(entry.type) ? entry.type : 'fact',
-    content: entry.content.trim(),
+    content: normalizeMemoryDocument(String(entry.content || '')).trim(),
     importance: clampImportance(entry.importance),
     tags,
   };
@@ -125,10 +156,11 @@ function normalizeEntryForSerialize(entry: MemoryEntry): MemoryEntry {
  * 严格写入校验请使用 validateMemoryMd。
  */
 export function parseMemoryMd(content: string): MemoryEntry[] {
-  if (!content || !content.trim()) return [];
+  const normalized = content ? normalizeMemoryDocument(content) : '';
+  if (!normalized.trim()) return [];
 
   const entries: MemoryEntry[] = [];
-  const lines = content.split('\n');
+  const lines = normalized.split('\n');
   let currentEntry: MemoryEntry | null = null;
   let contentLines: string[] = [];
 
@@ -192,10 +224,11 @@ export function parseMemoryMd(content: string): MemoryEntry[] {
  * 条目必须字段完整、ID 唯一、importance 1-10、tags 非空、正文非空且不超过上限。
  */
 export function validateMemoryMd(content: string): MemoryFormatValidation {
-  if (!content || !content.trim()) {
+  const normalized = content ? normalizeMemoryDocument(content) : '';
+  if (!normalized.trim()) {
     return { valid: false, error: '文件内容为空' };
   }
-  const lines = content.split('\n');
+  const lines = normalized.split('\n');
   const firstLine = lines[0]?.trim();
   if (firstLine !== MEMORY_HEADER_LINE) {
     return {
@@ -234,7 +267,10 @@ export function validateMemoryMd(content: string): MemoryFormatValidation {
   for (let i = 1; i < lines.length; i++) {
     const line = lines[i];
     const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith('>')) continue;
+    if (!trimmed) {
+      if (current) current.contentLines.push(line);
+      continue;
+    }
 
     if (trimmed.startsWith('##')) {
       const parsed = parseHeaderLine(line);
@@ -346,10 +382,17 @@ export function validateMemoryMd(content: string): MemoryFormatValidation {
       continue;
     }
 
-    if (current) {
-      current.contentLines.push(line);
-      if (trimmed) current.hasContent = true;
+    if (!current) {
+      // 头部注释区允许 > 说明行；其余条目外内容会导致读写不一致，必须拒绝。
+      if (trimmed.startsWith('>')) continue;
+      return {
+        valid: false,
+        error: `第 ${i + 1} 行: 条目外存在无法解析的内容`,
+        line: i + 1,
+      };
     }
+    current.contentLines.push(line);
+    if (trimmed) current.hasContent = true;
   }
 
   const finalizeError = finalizeCurrent();
@@ -372,10 +415,10 @@ export function serializeMemoryMd(entries: MemoryEntry[]): string {
       `importance: ${entry.importance}`,
       `tags: ${entry.tags.join(', ') || 'untagged'}`,
     ];
-    if (typeof entry.createdAt === 'number' && Number.isFinite(entry.createdAt)) {
+    if (typeof entry.createdAt === 'number' && Number.isFinite(entry.createdAt) && entry.createdAt >= 0) {
       segments.push(`created: ${Math.round(entry.createdAt)}`);
     }
-    if (typeof entry.updatedAt === 'number' && Number.isFinite(entry.updatedAt)) {
+    if (typeof entry.updatedAt === 'number' && Number.isFinite(entry.updatedAt) && entry.updatedAt >= 0) {
       segments.push(`updated: ${Math.round(entry.updatedAt)}`);
     }
     if (entry.pinned === true) segments.push('pinned: true');
@@ -384,7 +427,7 @@ export function serializeMemoryMd(entries: MemoryEntry[]): string {
     }
     if (entry.accessCount && entry.accessCount > 0) {
       segments.push(`hits: ${Math.round(entry.accessCount)}`);
-      if (entry.lastAccessed) segments.push(`last: ${Math.round(entry.lastAccessed)}`);
+      if (entry.lastAccessed && entry.lastAccessed > 0) segments.push(`last: ${Math.round(entry.lastAccessed)}`);
     }
     content += `## ${segments.join(' | ')}\n`;
     content += `${entry.content}\n\n`;
@@ -400,9 +443,15 @@ export function extractMemoryDateFromId(id: string, fallback = 0): number {
   const year = Number(match[1]);
   const month = Number(match[2]);
   const day = Number(match[3]);
-  if (month < 1 || month > 12 || day < 1 || day > 31) return fallback;
+  if (year < 1970 || month < 1 || month > 12 || day < 1 || day > 31) return fallback;
   const timestamp = new Date(year, month - 1, day).getTime();
-  return Number.isFinite(timestamp) ? timestamp : fallback;
+  if (!Number.isFinite(timestamp)) return fallback;
+  // 拒绝 2026-02-31 这类会被 Date 自动进位的非法日期。
+  const parsed = new Date(timestamp);
+  if (parsed.getFullYear() !== year || parsed.getMonth() !== month - 1 || parsed.getDate() !== day) {
+    return fallback;
+  }
+  return timestamp;
 }
 
 export function getEntryCreatedAt(entry: MemoryEntry, fallback = 0): number {

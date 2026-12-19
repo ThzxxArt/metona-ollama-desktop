@@ -39,8 +39,15 @@ export { summarizeAuditResult };
 function formatDefaultToolResult(toolName: string, result: ToolResult): string {
   const clean: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(result)) {
-    if (k === 'success' || k === 'formatted' || k === 'content_type' ||
-        k === 'status' || k === 'length' || k === 'isDirectory') continue;
+    if (
+      k === 'success' ||
+      k === 'formatted' ||
+      k === 'content_type' ||
+      k === 'status' ||
+      k === 'length' ||
+      k === 'isDirectory'
+    )
+      continue;
     clean[k] = v;
   }
   return JSON.stringify(clean);
@@ -71,17 +78,24 @@ export function formatToolResultForModel(toolName: string, result: ToolResult): 
     case 'web_search': {
       const raw = result.results as Array<{ title: string; url: string; snippet: string }> | undefined;
       if (!raw?.length) return JSON.stringify({ success: true, message: '未找到结果' });
-      const top = raw.map((r, i) =>
-        `[${i + 1}] ${r.title}\n    URL: ${r.url}\n    ${r.snippet}`
-      ).join('\n\n');
-      const fetched = (result as Record<string, unknown>)._fetched as Array<{ url: string; title: string; content: string }> | undefined;
+      const top = raw.map((r, i) => `[${i + 1}] ${r.title}\n    URL: ${r.url}\n    ${r.snippet}`).join('\n\n');
+      const fetched = (result as Record<string, unknown>)._fetched as
+        Array<{ url: string; title: string; content: string }> | undefined;
       const body = JSON.stringify({
-        success: true, query: result.query, total: result.total, shown: raw.length, results: top,
+        success: true,
+        query: result.query,
+        total: result.total,
+        shown: raw.length,
+        results: top,
       });
       if (fetched && fetched.length > 0) {
-        return body + '\n\n' + fetched.map((f, i) =>
-          `\n=== 📄 已抓取 ${i + 1}/${fetched.length}: ${f.title} ===\n${f.content}\n`
-        ).join('\n---\n');
+        return (
+          body +
+          '\n\n' +
+          fetched
+            .map((f, i) => `\n=== 📄 已抓取 ${i + 1}/${fetched.length}: ${f.title} ===\n${f.content}\n`)
+            .join('\n---\n')
+        );
       }
       return body;
     }
@@ -96,7 +110,7 @@ export function formatToolResultForModel(toolName: string, result: ToolResult): 
         return JSON.stringify({
           success: true,
           files: result.files,
-          total: result.total
+          total: result.total,
         });
       }
       return JSON.stringify({
@@ -105,7 +119,7 @@ export function formatToolResultForModel(toolName: string, result: ToolResult): 
         content: result.content,
         lines: result.lines,
         truncated: result.truncated,
-        line_range: result.line_range
+        line_range: result.line_range,
       });
     }
 
@@ -115,7 +129,7 @@ export function formatToolResultForModel(toolName: string, result: ToolResult): 
         path: result.path,
         entries: result.entries,
         total: result.total,
-        truncated: result.truncated
+        truncated: result.truncated,
       });
     }
 
@@ -124,7 +138,7 @@ export function formatToolResultForModel(toolName: string, result: ToolResult): 
         success: true,
         path: result.path,
         bytesWritten: result.bytesWritten,
-        created: result.created
+        created: result.created,
       });
     }
 
@@ -134,7 +148,7 @@ export function formatToolResultForModel(toolName: string, result: ToolResult): 
         stdout: result.stdout,
         stderr: result.stderr,
         exitCode: result.exitCode,
-        duration: result.duration
+        duration: result.duration,
       });
     }
 
@@ -145,7 +159,7 @@ export function formatToolResultForModel(toolName: string, result: ToolResult): 
         output: result.output,
         branch: result.branch,
         files: result.files,
-        commits: result.commits
+        commits: result.commits,
       });
     }
 
@@ -155,19 +169,36 @@ export function formatToolResultForModel(toolName: string, result: ToolResult): 
         query: result.query,
         total_matches: result.total_matches,
         total_files: result.total_files,
-        results: result.results
+        results: result.results,
       });
     }
 
     case 'memory': {
       // 去重信号改为软提醒，不触发强制终止
       if ((result as Record<string, unknown>).duplicate) {
-        return JSON.stringify({ success: true, action: 'add', duplicate: true, message: `${(result as Record<string, unknown>).message || '相同内容已存在'}` });
+        return JSON.stringify({
+          success: true,
+          action: 'add',
+          duplicate: true,
+          message: `${(result as Record<string, unknown>).message || '相同内容已存在'}`,
+        });
       }
       // read_all / search 结果：包裹在 JSON 中以保持与其他工具一致的格式
       if ((result as Record<string, unknown>).action === 'read_all') {
-        const entries = ((result as Record<string, unknown>).entries || []) as Array<{ id: string; type: string; content: string; importance: number; tags: string[] }>;
-        if (entries.length === 0) return JSON.stringify({ success: true, action: 'read_all', message: '记忆为空，没有任何已保存的记忆条目。', total: 0 });
+        const entries = ((result as Record<string, unknown>).entries || []) as Array<{
+          id: string;
+          type: string;
+          content: string;
+          importance: number;
+          tags: string[];
+        }>;
+        if (entries.length === 0)
+          return JSON.stringify({
+            success: true,
+            action: 'read_all',
+            message: '记忆为空，没有任何已保存的记忆条目。',
+            total: 0,
+          });
         const grouped: Record<string, typeof entries> = {};
         for (const e of entries) {
           const t = e.type || 'fact';
@@ -178,24 +209,39 @@ export function formatToolResultForModel(toolName: string, result: ToolResult): 
         for (const [t, items] of Object.entries(grouped)) {
           lines.push(`\n--- ${typeLabels[t] || t} ---`);
           for (const e of items) {
-            lines.push(`  • [${e.type}] ${e.content}（重要性:${e.importance}, 标签: ${(e.tags || []).join(', ') || '无'}）`);
+            lines.push(
+              `  • [${e.type}] ${e.content}（重要性:${e.importance}, 标签: ${(e.tags || []).join(', ') || '无'}）`,
+            );
           }
         }
-        return JSON.stringify({ success: true, action: 'read_all', formatted: lines.join('\n'), total: entries.length });
+        return JSON.stringify({
+          success: true,
+          action: 'read_all',
+          formatted: lines.join('\n'),
+          total: entries.length,
+        });
       }
       if ((result as Record<string, unknown>).action === 'search') {
-        const results = ((result as Record<string, unknown>).results || []) as Array<{ id: string; type: string; content: string; importance: number; score: number }>;
-        if (results.length === 0) return JSON.stringify({ success: true, action: 'search', message: '未找到匹配的记忆。', total: 0 });
+        const results = ((result as Record<string, unknown>).results || []) as Array<{
+          id: string;
+          type: string;
+          content: string;
+          importance: number;
+          score: number;
+        }>;
+        if (results.length === 0)
+          return JSON.stringify({ success: true, action: 'search', message: '未找到匹配的记忆。', total: 0 });
         const lines = [`[记忆搜索结果] 共 ${results.length} 条：`];
         for (const r of results) {
-          lines.push(`  • [${r.type || 'fact'}] ${r.content}（重要性:${r.importance}, 匹配度:${(r.score || 0).toFixed(0)}）`);
+          lines.push(
+            `  • [${r.type || 'fact'}] ${r.content}（重要性:${r.importance}, 匹配度:${(r.score || 0).toFixed(0)}）`,
+          );
         }
         return JSON.stringify({ success: true, action: 'search', formatted: lines.join('\n'), total: results.length });
       }
       if ((result as Record<string, unknown>).action === 'update') {
         const entry = (result as Record<string, unknown>).entry as
-          | { id?: string; type?: string; content?: string; importance?: number }
-          | undefined;
+          { id?: string; type?: string; content?: string; importance?: number } | undefined;
         return JSON.stringify({
           success: result.success,
           action: 'update',
@@ -205,9 +251,14 @@ export function formatToolResultForModel(toolName: string, result: ToolResult): 
       }
       // remove_batch 结果：格式化每条匹配情况
       if ((result as Record<string, unknown>).action === 'remove_batch') {
-        const items = ((result as Record<string, unknown>).results || []) as Array<{ old_text: string; matched: boolean; entry_id?: string; error?: string }>;
-        const deleted = (result as Record<string, unknown>).deleted as number || 0;
-        const failed = (result as Record<string, unknown>).failed as number || 0;
+        const items = ((result as Record<string, unknown>).results || []) as Array<{
+          old_text: string;
+          matched: boolean;
+          entry_id?: string;
+          error?: string;
+        }>;
+        const deleted = ((result as Record<string, unknown>).deleted as number) || 0;
+        const failed = ((result as Record<string, unknown>).failed as number) || 0;
         const lines = [`[批量删除结果] 成功 ${deleted} 条${failed > 0 ? `, 失败 ${failed} 条` : ''}:`];
         for (const item of items) {
           if (item.matched) {
@@ -216,7 +267,13 @@ export function formatToolResultForModel(toolName: string, result: ToolResult): 
             lines.push(`  ❌ "${item.old_text}" → ${item.error || '失败'}`);
           }
         }
-        return JSON.stringify({ success: (result as Record<string, unknown>).success, action: 'remove_batch', formatted: lines.join('\n'), deleted, failed });
+        return JSON.stringify({
+          success: (result as Record<string, unknown>).success,
+          action: 'remove_batch',
+          formatted: lines.join('\n'),
+          deleted,
+          failed,
+        });
       }
       // 其他 action（add/replace/remove）→ 保留完整 JSON，走 default 逻辑
       return formatDefaultToolResult(toolName, result);
@@ -242,7 +299,9 @@ export function formatToolResultForModel(toolName: string, result: ToolResult): 
         deleted: true,
         type: (result as Record<string, unknown>).type,
         deletedSize: result.deletedSize,
-        ...((result as Record<string, unknown>).filesDeleted !== undefined && { filesDeleted: (result as Record<string, unknown>).filesDeleted }),
+        ...((result as Record<string, unknown>).filesDeleted !== undefined && {
+          filesDeleted: (result as Record<string, unknown>).filesDeleted,
+        }),
       });
     }
 
@@ -283,7 +342,8 @@ export function formatToolResultForModel(toolName: string, result: ToolResult): 
 
     case 'browser': {
       // 截图 base64 不进入模型上下文（一张图可能消耗 100k 字符）。
-      const text = typeof result.text === 'string' ? result.text : typeof result.content === 'string' ? result.content : '';
+      const text =
+        typeof result.text === 'string' ? result.text : typeof result.content === 'string' ? result.content : '';
       return JSON.stringify({
         success: true,
         action: (result as Record<string, unknown>).action,
@@ -291,7 +351,9 @@ export function formatToolResultForModel(toolName: string, result: ToolResult): 
         title: (result as Record<string, unknown>).title,
         width: (result as Record<string, unknown>).width,
         height: (result as Record<string, unknown>).height,
-        screenshot: (result as Record<string, unknown>).screenshot === true || typeof (result as Record<string, unknown>).png === 'string',
+        screenshot:
+          (result as Record<string, unknown>).screenshot === true ||
+          typeof (result as Record<string, unknown>).png === 'string',
         text_length: text.length,
         text: text.slice(0, 500),
       });

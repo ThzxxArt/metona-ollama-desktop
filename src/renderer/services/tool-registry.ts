@@ -11,12 +11,7 @@ import { getMCPToolDefinitions } from './mcp-client.js';
 import { recordToolAnalytics } from './tools/analytics.js';
 import { TOOL_DEFINITIONS, MODE_TOOLS, type ToolMode } from './tools/catalog.js';
 import { truncateToolResult, formatToolResult, getToolIcon, formatToolName } from './tools/format.js';
-import {
-  validateToolSecurity,
-  validateToolArgs,
-  coerceToolArgs,
-  suggestToolFix,
-} from './tools/validate.js';
+import { validateToolSecurity, validateToolArgs, coerceToolArgs, suggestToolFix } from './tools/validate.js';
 
 export { TOOL_DEFINITIONS, MODE_TOOLS } from './tools/catalog.js';
 export type { ToolMode } from './tools/catalog.js';
@@ -69,16 +64,15 @@ export function initGlobalToolMode(mode: ToolMode): void {
   }
 }
 
-let enabledTools: Set<string> = new Set(TOOL_DEFINITIONS.map(def => def.function.name));
+let enabledTools: Set<string> = new Set(TOOL_DEFINITIONS.map((def) => def.function.name));
 
 export function setToolEnabled(toolName: string, enabled: boolean): void {
   if (enabled) enabledTools.add(toolName);
   else enabledTools.delete(toolName);
 }
 
-
 export function getEnabledToolDefinitions(): ToolDefinition[] {
-  const builtIn = TOOL_DEFINITIONS.filter(def => enabledTools.has(def.function.name));
+  const builtIn = TOOL_DEFINITIONS.filter((def) => enabledTools.has(def.function.name));
   return [...builtIn, ..._mcpToolCache];
 }
 
@@ -101,8 +95,8 @@ export async function refreshMCPTools(): Promise<void> {
   try {
     const rawTools = await getMCPToolDefinitions();
     // v5.1.2 Shadowing 防护：MCP 工具不能覆盖内置工具
-    const builtInNames = new Set(TOOL_DEFINITIONS.map(d => d.function.name));
-    const filtered = rawTools.filter(t => {
+    const builtInNames = new Set(TOOL_DEFINITIONS.map((d) => d.function.name));
+    const filtered = rawTools.filter((t) => {
       if (builtInNames.has(t.function.name)) {
         logWarn(`MCP 工具 "${t.function.name}" 与内置工具重名，已跳过`);
         return false;
@@ -113,7 +107,10 @@ export async function refreshMCPTools(): Promise<void> {
     // MCP 返回顺序可能不稳定；按名称排序保持工具定义前缀稳定，提升 Prompt Cache 命中率。
     _mcpToolCache = filtered.sort((a, b) => a.function.name.localeCompare(b.function.name));
     if (filtered.length > 0) {
-      logInfo(`MCP 工具已注册: ${filtered.length} 个${skipped > 0 ? `（${skipped} 个因重名被跳过）` : ''}`, filtered.map(t => t.function.name).join(', '));
+      logInfo(
+        `MCP 工具已注册: ${filtered.length} 个${skipped > 0 ? `（${skipped} 个因重名被跳过）` : ''}`,
+        filtered.map((t) => t.function.name).join(', '),
+      );
     }
   } catch (err) {
     logError('MCP 工具刷新失败', (err as Error).message);
@@ -186,23 +183,25 @@ export async function executeTool(toolName: string, args: Record<string, unknown
           // 未指定 limit 时默认 8（与工具 schema 描述一致）；
           // 旧实现 0=不限，模型省略参数会返回全部记忆撑爆上下文
           const rawLimit = args.limit as number | undefined;
-          const limit = typeof rawLimit === 'number' && Number.isFinite(rawLimit) && rawLimit > 0
-            ? Math.floor(rawLimit)
-            : 8;
-if (!query) return { success: false, error: '缺少 query 参数' };
-const results = await search(query, limit);
+          const limit =
+            typeof rawLimit === 'number' && Number.isFinite(rawLimit) && rawLimit > 0 ? Math.floor(rawLimit) : 8;
+          if (typeof query !== 'string' || !query.trim()) return { success: false, error: '缺少 query 参数' };
+          const results = await search(query, limit);
           logToolResult('memory', true, `${results.length} 条结果`);
           return { success: true, action, results, total: results.length };
         }
         case 'add': {
-          const type = (args.type as 'fact' | 'preference' | 'rule') || 'fact';  // 兜底默认 fact
+          const type = (args.type as 'fact' | 'preference' | 'rule') || 'fact'; // 兜底默认 fact
           const content = args.content as string;
           const rawImportance = Number(args.importance);
-          const importance = Number.isFinite(rawImportance)
-            ? Math.min(10, Math.max(1, Math.round(rawImportance)))
-            : 5;
-          const tags = (args.tags as string[]) || [];
-          if (!content || content.length < 2) return { success: false, error: 'add 操作缺少 content 参数或内容太短。示例: {"action":"add","type":"fact","content":"具体的记忆内容"}' };
+          const importance = Number.isFinite(rawImportance) ? Math.min(10, Math.max(1, Math.round(rawImportance))) : 5;
+          const tags = Array.isArray(args.tags) ? args.tags.map(String) : [];
+          if (!content || content.length < 2)
+            return {
+              success: false,
+              error:
+                'add 操作缺少 content 参数或内容太短。示例: {"action":"add","type":"fact","content":"具体的记忆内容"}',
+            };
           try {
             const entry = await addEntry(type, content, importance, tags);
             logToolResult('memory', true, `${type}: ${content.slice(0, 50)}`);
@@ -211,7 +210,13 @@ const results = await search(query, limit);
             if (err instanceof DuplicateEntryError) {
               const dupErr = err as InstanceType<typeof DuplicateEntryError>;
               logToolResult('memory', true, `重复跳过: ${dupErr.existingPreview}`);
-              return { success: true, action, duplicate: true, existing_id: dupErr.existingId, message: `已跳过: 相同内容的记忆已存在 (${dupErr.existingPreview})。不要再重复添加，任务已完成。` };
+              return {
+                success: true,
+                action,
+                duplicate: true,
+                existing_id: dupErr.existingId,
+                message: `已跳过: 相同内容的记忆已存在 (${dupErr.existingPreview})。不要再重复添加，任务已完成。`,
+              };
             }
             throw err;
           }
@@ -221,7 +226,12 @@ const results = await search(query, limit);
           const newContent = String(args.new_content || '');
           const result = await replaceEntry(oldText, newContent);
           logToolResult('memory', result.success, result.message);
-          return { success: result.success, action, ...(result.success ? {} : { error: result.message }), message: result.message };
+          return {
+            success: result.success,
+            action,
+            ...(result.success ? {} : { error: result.message }),
+            message: result.message,
+          };
         }
         case 'update': {
           const id = typeof args.id === 'string' ? args.id.trim() : '';
@@ -255,20 +265,34 @@ const results = await search(query, limit);
           const oldText = String(args.old_text || '');
           const result = await removeEntry(oldText);
           logToolResult('memory', result.success, result.message);
-          return { success: result.success, action, ...(result.success ? {} : { error: result.message }), message: result.message };
+          return {
+            success: result.success,
+            action,
+            ...(result.success ? {} : { error: result.message }),
+            message: result.message,
+          };
         }
         case 'remove_batch': {
           const oldTexts = Array.isArray(args.old_texts) ? args.old_texts.map(String) : [];
           if (oldTexts.length === 0) return { success: false, error: '缺少 old_texts 参数（字符串数组）' };
           const result = await removeEntries(oldTexts);
           logToolResult('memory', result.success, result.message);
-          return { success: result.success, action, results: result.results, deleted: result.deleted, failed: result.failed, ...(result.success ? {} : { error: result.message }), message: result.message };
+          return {
+            success: result.success,
+            action,
+            results: result.results,
+            deleted: result.deleted,
+            failed: result.failed,
+            ...(result.success ? {} : { error: result.message }),
+            message: result.message,
+          };
         }
         case 'read_all': {
           const rawLimit = args.limit as number | undefined;
-          const limit = typeof rawLimit === 'number' && Number.isFinite(rawLimit) && rawLimit > 0
-            ? Math.min(500, Math.floor(rawLimit))
-            : 200;
+          const limit =
+            typeof rawLimit === 'number' && Number.isFinite(rawLimit) && rawLimit > 0
+              ? Math.min(500, Math.floor(rawLimit))
+              : 200;
           const allEntries = await loadAllEntries();
           const entries = allEntries.slice(0, limit);
           logToolResult('memory', true, `${entries.length}/${allEntries.length} 条记忆`);
@@ -281,30 +305,43 @@ const results = await search(query, limit);
           };
         }
         default:
-          return { success: false, error: `未知操作: ${action}。支持: search / add / replace / update / remove / remove_batch / read_all` };
+          return {
+            success: false,
+            error: `未知操作: ${action}。支持: search / add / replace / update / remove / remove_batch / read_all`,
+          };
       }
     }
     if (toolName === 'session') {
       const bridge = window.metonaDesktop;
       if (!bridge?.db) return { success: false, error: '桌面 API 不可用' };
-      const action = args.action as string || 'list';
+      const action = (args.action as string) || 'list';
       if (action === 'list') {
         const rawLimit = args.limit as number | undefined;
-        const limit = typeof rawLimit === 'number' && Number.isFinite(rawLimit) && rawLimit > 0
-          ? Math.min(100, Math.floor(rawLimit))
-          : 20;
+        const limit =
+          typeof rawLimit === 'number' && Number.isFinite(rawLimit) && rawLimit > 0
+            ? Math.min(100, Math.floor(rawLimit))
+            : 20;
         const search = (args.search as string) || '';
         const summaries = await bridge.db.getSessionSummaries();
-        let filtered = summaries.map((s: { id: string; title: string; model: string; message_count: number; created_at: number; updated_at: number }) => ({
-          id: s.id,
-          title: s.title,
-          model: s.model,
-          messageCount: s.message_count,
-          createdAt: s.created_at,
-          updatedAt: s.updated_at
-        }));
+        let filtered = summaries.map(
+          (s: {
+            id: string;
+            title: string;
+            model: string;
+            message_count: number;
+            created_at: number;
+            updated_at: number;
+          }) => ({
+            id: s.id,
+            title: s.title,
+            model: s.model,
+            messageCount: s.message_count,
+            createdAt: s.created_at,
+            updatedAt: s.updated_at,
+          }),
+        );
         if (search) {
-          filtered = filtered.filter(s => s.title.toLowerCase().includes(search.toLowerCase()));
+          filtered = filtered.filter((s) => s.title.toLowerCase().includes(search.toLowerCase()));
         }
         filtered.sort((a: { updatedAt: number }, b: { updatedAt: number }) => b.updatedAt - a.updatedAt);
         if (limit > 0) filtered = filtered.slice(0, limit);
@@ -314,9 +351,10 @@ const results = await search(query, limit);
       if (action === 'read') {
         const sessionId = args.session_id as string;
         const rawMaxMessages = args.max_messages as number | undefined;
-        const maxMessages = typeof rawMaxMessages === 'number' && Number.isFinite(rawMaxMessages) && rawMaxMessages > 0
-          ? Math.min(500, Math.floor(rawMaxMessages))
-          : 50;
+        const maxMessages =
+          typeof rawMaxMessages === 'number' && Number.isFinite(rawMaxMessages) && rawMaxMessages > 0
+            ? Math.min(500, Math.floor(rawMaxMessages))
+            : 50;
         if (!sessionId) return { success: false, error: '缺少 session_id 参数' };
         const session = await bridge.db.getSession(sessionId);
         if (!session) return { success: false, error: `会话 ${sessionId} 不存在` };
@@ -328,7 +366,13 @@ const results = await search(query, limit);
           ...((m.content || '').length > 4000 ? { truncated: true } : {}),
         }));
         logToolResult('session', true, `${msgs.length} 条消息`);
-        return { success: true, action: 'read', session: { id: session.id, title: session.title, model: session.model }, messages: msgs, total: messages.length };
+        return {
+          success: true,
+          action: 'read',
+          session: { id: session.id, title: session.title, model: session.model },
+          messages: msgs,
+          total: messages.length,
+        };
       }
       return { success: false, error: `未知 action: ${action}。支持: list / read` };
     }
@@ -351,10 +395,11 @@ const results = await search(query, limit);
       const PERMISSION_RANK: Record<SubAgentPermission, number> = { readonly: 0, limited_write: 1, full_write: 2 };
       const requested = (args.permission as SubAgentPermission | undefined) ?? 'readonly';
       const maxAllowed = state.get<SubAgentPermission>('subAgentMaxPermission', 'readonly');
-      const permission: SubAgentPermission = (PERMISSION_RANK[requested] ?? 0) <= (PERMISSION_RANK[maxAllowed] ?? 0)
-        ? requested
-        : maxAllowed;
-      logInfo(`子代理委派: ${task.slice(0, 80)}${model ? ` (模型: ${model})` : ' (跟随当前模型)'} (权限: ${permission}, 上限: ${maxAllowed})`);
+      const permission: SubAgentPermission =
+        (PERMISSION_RANK[requested] ?? 0) <= (PERMISSION_RANK[maxAllowed] ?? 0) ? requested : maxAllowed;
+      logInfo(
+        `子代理委派: ${task.slice(0, 80)}${model ? ` (模型: ${model})` : ' (跟随当前模型)'} (权限: ${permission}, 上限: ${maxAllowed})`,
+      );
       const result = await executeSubAgent(task, context, {
         model,
         permission,
@@ -363,7 +408,11 @@ const results = await search(query, limit);
         needsConfirmation,
         executeTool,
       });
-      logToolResult('spawn_task', result.success, result.success ? `完成, ${Number(result.loops) || 0} 轮` : result.error);
+      logToolResult(
+        'spawn_task',
+        result.success,
+        result.success ? `完成, ${Number(result.loops) || 0} 轮` : result.error,
+      );
       return result;
     }
 
@@ -382,7 +431,7 @@ const results = await search(query, limit);
         stdout: result.stdout,
         stderr: result.stderr,
         exitCode: result.exitCode,
-        duration: result.duration
+        duration: result.duration,
       };
       // run_command 输出可能非常大，必须与其它工具一样走截断/格式化，
       // 否则一次性把几十 MB 日志塞进上下文。
@@ -419,4 +468,3 @@ const results = await search(query, limit);
     return { success: false, error: suggestion ? `${errorMsg}\n\n💡 建议: ${suggestion}` : errorMsg };
   }
 }
-

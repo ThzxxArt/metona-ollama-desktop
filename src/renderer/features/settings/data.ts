@@ -125,6 +125,29 @@ async function refreshAfterSettingsImport(): Promise<void> {
     logWarn('刷新连接设置失败', (err as Error).message);
   }
   try {
+    const db = state.get<ChatDB | null>(KEYS.DB);
+    if (db) {
+      const memoryEmbeddingEnabled = await db.getSetting<boolean>('memoryEmbeddingEnabled', false);
+      const memoryEmbeddingModel = await db.getSetting<string>('memoryEmbeddingModel', '');
+      const memoryAutoExtract = await db.getSetting<boolean>('memoryAutoExtract', true);
+      const memoryTTLEnabled = await db.getSetting<boolean>('memoryTTLEnabled', true);
+      state.set('memoryEmbeddingEnabled', memoryEmbeddingEnabled);
+      state.set('memoryEmbeddingModel', memoryEmbeddingModel);
+      state.set('memoryAutoExtract', memoryAutoExtract);
+      state.set('memoryTTLEnabled', memoryTTLEnabled);
+      const embeddingToggle = document.querySelector('#toggleMemoryEmbedding') as HTMLInputElement | null;
+      if (embeddingToggle) embeddingToggle.checked = memoryEmbeddingEnabled;
+      const embeddingSelect = document.querySelector('#selectMemoryEmbeddingModel') as HTMLSelectElement | null;
+      if (embeddingSelect) embeddingSelect.value = memoryEmbeddingModel;
+      const autoExtractToggle = document.querySelector('#toggleMemoryAutoExtract') as HTMLInputElement | null;
+      if (autoExtractToggle) autoExtractToggle.checked = memoryAutoExtract;
+      const ttlToggle = document.querySelector('#toggleMemoryTTL') as HTMLInputElement | null;
+      if (ttlToggle) ttlToggle.checked = memoryTTLEnabled;
+    }
+  } catch (err) {
+    logWarn('刷新记忆设置失败', (err as Error).message);
+  }
+  try {
     const { loadModels } = await import('../../components/model-bar.js');
     await loadModels();
   } catch (err) {

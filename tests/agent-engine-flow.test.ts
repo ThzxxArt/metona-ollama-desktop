@@ -543,6 +543,58 @@ describe('runAgentLoop 工具执行', () => {
     expect(resultCalls[0]).not.toBe(resultCalls[1]);
   });
 
+  it('同批重复的 memory 写操作不会在飞去重中被跳过', async () => {
+    let call = 0;
+    const args = { action: 'add', type: 'fact', content: '用户喜欢喝咖啡' };
+    const chatStream = vi.fn(async (_params: any, onChunk: any) => {
+      call++;
+      if (call === 1) {
+        onChunk({
+          message: {
+            tool_calls: [
+              { function: { name: 'memory', arguments: JSON.stringify(args) } },
+              { function: { name: 'memory', arguments: JSON.stringify(args) } },
+            ],
+          },
+        });
+      } else {
+        onChunk(finalChunk('done'));
+      }
+    });
+    hoisted.executeTool.mockResolvedValue({ success: true, id: 'm1' });
+    state.set(KEYS.API, makeApi(chatStream));
+    await runAgentLoop('记两次', [], [], makeCallbacks());
+
+    const memoryCalls = hoisted.executeTool.mock.calls.filter(([name]) => name === 'memory');
+    expect(memoryCalls).toHaveLength(2);
+  });
+
+  it('memory 写操作后清理 memory 工具缓存，后续 read_all 重新执行', async () => {
+    let call = 0;
+    const chatStream = vi.fn(async (_params: any, onChunk: any) => {
+      call++;
+      if (call === 1) onChunk(toolChunk('memory', { action: 'read_all' }));
+      else if (call === 2) onChunk(toolChunk('memory', { action: 'add', type: 'fact', content: '新记忆内容' }));
+      else if (call === 3) onChunk(toolChunk('memory', { action: 'read_all' }));
+      else onChunk(finalChunk('done'));
+    });
+    let readCount = 0;
+    hoisted.executeTool.mockImplementation(async (name: string, args: Record<string, unknown>) => {
+      if (name === 'memory' && args.action === 'read_all') {
+        readCount++;
+        return { success: true, action: 'read_all', entries: [], total: readCount };
+      }
+      return { success: true, action: 'add', id: 'm2' };
+    });
+    state.set(KEYS.API, makeApi(chatStream));
+    await runAgentLoop('写后读', [], [], makeCallbacks());
+
+    const readAllCalls = hoisted.executeTool.mock.calls.filter(
+      ([name, args]) => name === 'memory' && (args as Record<string, unknown>).action === 'read_all',
+    );
+    expect(readAllCalls).toHaveLength(2);
+  });
+
   it('文本工具调用兜底解析后执行', async () => {
     let call = 0;
     const chatStream = vi.fn(async (_params: any, onChunk: any) => {

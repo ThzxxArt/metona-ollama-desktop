@@ -5,6 +5,7 @@
 import {
   getEntryCreatedAt,
   MAX_MEMORY_ENTRIES,
+  sanitizeMemoryTags,
   type MemoryEntry,
   type MemoryType,
 } from '../../../shared/memory-format.js';
@@ -71,6 +72,7 @@ export function normalizeForDedup(text: string): string {
 /** 判断内容是否与已有条目重复（可排除指定 ID，用于更新）。 */
 export function isDuplicateEntry(entries: MemoryEntry[], content: string, excludeId?: string): boolean {
   const normalizedNew = normalizeForDedup(content);
+  if (!normalizedNew) return false;
   for (const entry of entries) {
     if (excludeId && entry.id === excludeId) continue;
     const normalizedExisting = normalizeForDedup(entry.content);
@@ -85,15 +87,9 @@ export function isDuplicateEntry(entries: MemoryEntry[], content: string, exclud
   return false;
 }
 
-/** 清洗标签：trim、去重、限制数量与长度；空则返回 []。 */
+/** 清洗标签：替换格式分隔符/控制字符、trim、去重、限制数量与长度；空则返回 []。 */
 export function sanitizeTags(tags: string[], maxCount = 5): string[] {
-  const unique: string[] = [];
-  for (const raw of tags) {
-    const tag = String(raw || '').trim().slice(0, 40);
-    if (tag && !unique.includes(tag)) unique.push(tag);
-    if (unique.length >= maxCount) break;
-  }
-  return unique;
+  return sanitizeMemoryTags(tags, maxCount);
 }
 
 /** 自动提取标签（0.19：中文按词/短片段提取，最多 5 个）。 */
@@ -145,6 +141,13 @@ export function autoCleanEntries(entries: MemoryEntry[], maxEntries = MAX_MEMORY
     entries: entries.filter((entry) => !evictIds.has(entry.id)),
     evicted: evictIds.size,
   };
+}
+
+/** 计算某条目在当前年龄下已经走过的 30 天衰减步数（用于编辑后重置衰减基线）。 */
+export function getDecayBaselineStep(entry: MemoryEntry, now = Date.now()): number {
+  const createdAt = getEntryCreatedAt(entry, now);
+  const ageDays = Math.max(0, (now - createdAt) / (24 * 3600 * 1000));
+  return Math.floor(ageDays / 30);
 }
 
 /**
