@@ -102,11 +102,11 @@ SearXNG 未返回任何结果，请尝试其他关键词或调整搜索引擎配
 
 | 平台 | 文件 | SHA256 |
 |---|---|---|
-| Windows x64 | `Metona.Ollama.Setup.v0.19.6.exe` | `待 Release workflow 生成后回填` |
-| Linux x64 | `Metona.Ollama.v0.19.6-x86_64.AppImage` | `待 Release workflow 生成后回填` |
-| Linux x64 | `metona-ollama_0.19.6_amd64.deb` | `待 Release workflow 生成后回填` |
-| macOS x64 | `Metona.Ollama.v0.19.6-mac-x64.zip` | `待 Release workflow 生成后回填` |
-| macOS arm64 | `Metona.Ollama.v0.19.6-mac-arm64.zip` | `待 Release workflow 生成后回填` |
+| Windows x64 | `Metona.Ollama.Setup.v0.19.6.exe` | `b6e242c374713b8ab87bc4133fc6cb424f9663295a6867f63cdd423dddc51ab7` |
+| Linux x64 | `Metona.Ollama.v0.19.6-x86_64.AppImage` | `91ad79d1ab1f9d89a80dd08664d711a338783f52f86998b164e96efc84910645` |
+| Linux x64 | `metona-ollama_0.19.6_amd64.deb` | `4122e393085436929cbc6dab4b50c7db50286cafb3bfe17f48f721e87c30c387` |
+| macOS x64 | `Metona.Ollama.v0.19.6-mac-x64.zip` | `f05874485afe398e6ff0377fc35c19205a93951feb305158baa167ebc2b21d4d` |
+| macOS arm64 | `Metona.Ollama.v0.19.6-mac-arm64.zip` | `8c7ee20c65aecb4f98eab132562ef5cd97ef98f0a730cdb1511559ad282ed078` |
 
 官方汇总见 Release 附件 `SHA256SUMS.txt`。
 
