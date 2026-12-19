@@ -34,6 +34,8 @@ type SearchToolResult = ToolResult & {
   query?: string;
   _fetched?: Array<{ url: string; title: string; content: string }>;
   _fetched_count?: number;
+  _fallback_from?: 'searxng';
+  _fallback_reason?: string;
 };
 
 /** HTTP 请求超时（毫秒），默认 900s，可通过 IPC 设置 */
@@ -124,6 +126,55 @@ function autoFetchCacheSet(url: string, content: string): void {
     if (firstKey !== undefined) _autoFetchCache.delete(firstKey);
   }
   _autoFetchCache.set(url, { content, time: Date.now() });
+}
+
+// ── SearXNG 故障冷却 ────────────────────────────────
+// 实例上游引擎全部不可用/服务异常时，60 秒内直接走内置引擎，
+// 避免 Agent Loop 连续调用反复等待同一个失败实例；配置变化后立即解除冷却。
+const SEARXNG_COOLDOWN_MS = 60 * 1000;
+let _searxngCooldown: { until: number; reason: string; fingerprint: string } | null = null;
+
+function buildSearxngFingerprint(): string {
+  return JSON.stringify({
+    url: normalizeSearxngBaseUrl(getSetting<string>('searxng_url', '')),
+    engines: normalizeEngineList(getSetting<string>('searxng_engines', '')),
+    format: String(getSetting<string>('searxng_format', 'json') || 'json')
+      .trim()
+      .toLowerCase(),
+    language: String(getSetting<string>('searxng_language', '') || '').trim(),
+    safesearch: getSetting<number>('searxng_safesearch', 1),
+    authType: String(getSetting<string>('searxng_auth_type', 'bearer') || 'bearer')
+      .trim()
+      .toLowerCase(),
+    hasAuthKey: Boolean(
+      String(getOllamaSecretStore().getSearchKey() || getSetting<string>('searxng_auth_key', '') || '').trim(),
+    ),
+  });
+}
+
+function getSearxngCooldown(fingerprint: string): string | null {
+  if (!_searxngCooldown) return null;
+  if (_searxngCooldown.fingerprint !== fingerprint) {
+    _searxngCooldown = null;
+    return null;
+  }
+  if (Date.now() >= _searxngCooldown.until) {
+    _searxngCooldown = null;
+    return null;
+  }
+  return _searxngCooldown.reason;
+}
+
+function startSearxngCooldown(fingerprint: string, reason: string): void {
+  _searxngCooldown = { until: Date.now() + SEARXNG_COOLDOWN_MS, reason, fingerprint };
+}
+
+/** 清空主进程内存中的搜索/抓取缓存与 SearXNG 冷却状态（测试与诊断用）。 */
+export function resetWebSearchState(): void {
+  _searchCache.clear();
+  _browserFetchCache.clear();
+  _autoFetchCache.clear();
+  _searxngCooldown = null;
 }
 
 // ── 反爬请求头 ────────────────────────────────────
@@ -240,6 +291,9 @@ const BROWSER_FALLBACK_ENABLED = true;
 const SHORT_CONTENT_THRESHOLD = 200;
 /** 需要回退浏览器的 HTTP 状态码（反爬/拦截信号） */
 const BROWSER_FALLBACK_STATUSES = new Set([403, 503, 429, 502]);
+/** 空 Content-Type 时的 HTML 内容嗅探（支持前置注释与常见块级/标题标签） */
+const HTML_SNIFF_RE =
+  /^\s*(?:<!--[\s\S]*?-->\s*)*<(?:!doctype\s+html|html|head|body|meta|title|div|p|article|section|main|header|footer|nav|aside|form|table|ul|ol|li|h[1-6]|span|a|pre|code|blockquote)\b/i;
 
 /** 浏览器回退：打开 URL → 等待渲染 → 提取内容 */
 async function browserFallback(url: string, maxChars: number): Promise<{ text: string; method: string } | null> {
@@ -278,19 +332,53 @@ async function browserFallback(url: string, maxChars: number): Promise<{ text: s
   }
 }
 
+/** 从 HTML 头部嗅探 charset（仅看前 4KB），支持 <meta charset>、http-equiv 与 XML 声明。 */
+function sniffHtmlMetaCharset(body: Buffer, contentType: string): string {
+  const ct = String(contentType || '').toLowerCase();
+  // 仅在 HTML/XML 或空 Content-Type 时嗅探，避免纯文本/二进制正文偶然命中
+  if (ct && !ct.includes('html') && !ct.includes('xml')) return '';
+  const head = body.subarray(0, 4096).toString('latin1');
+  const match =
+    /<meta\b[^>]*\bcharset\s*=\s*["']?\s*([a-z0-9._:-]+)/i.exec(head) ||
+    /<\?xml\b[^>]*\bencoding\s*=\s*["']([a-z0-9._:-]+)["']/i.exec(head);
+  return match?.[1]?.toLowerCase() || '';
+}
+
 /**
- * 按响应 charset 解码文本；缺省/非法 charset 回退 UTF-8。
- * 中文站点常见 GBK/GB18030/Big5，不能一律按 UTF-8 解码。
+ * 按 BOM / 响应头 charset / HTML meta charset 解码文本；缺省/非法 charset 回退 UTF-8。
+ * 中文站点常见 GBK/GB18030/Big5，且经常只在 <meta> 中声明编码，不能一律按 UTF-8 解码。
  */
 export function decodeResponseText(body: Buffer, contentType: string): string {
-  const charset = /charset\s*=\s*["']?([^"';,\s]+)/i.exec(String(contentType || ''))?.[1]?.toLowerCase();
-  if (charset && charset !== 'utf-8' && charset !== 'utf8') {
+  // 1) BOM 优先级最高（UTF-16 页面若按 UTF-8 解码会满是 NUL 字符）
+  if (body.length >= 2) {
+    try {
+      if (body[0] === 0xff && body[1] === 0xfe) return new TextDecoder('utf-16le').decode(body);
+      if (body[0] === 0xfe && body[1] === 0xff) return new TextDecoder('utf-16be').decode(body);
+    } catch {
+      /* 编码不可用时继续后续探测 */
+    }
+  }
+
+  const tryDecode = (charset: string): string | null => {
+    if (!charset || charset === 'utf-8' || charset === 'utf8') return null;
     try {
       return new TextDecoder(charset).decode(body).replace(/^\uFEFF/, '');
     } catch {
-      /* 当前运行时未内置该编码，回退 UTF-8 */
+      return null;
     }
+  };
+
+  // 2) HTTP 响应头 charset 优先；缺省/非法/不可用时再尝试 HTML meta 声明
+  const headerCharset = /charset\s*=\s*["']?([^"';,\s]+)/i.exec(String(contentType || ''))?.[1]?.toLowerCase() || '';
+  if (headerCharset === 'utf-8' || headerCharset === 'utf8') {
+    return body.toString('utf-8').replace(/^\uFEFF/, '');
   }
+  if (headerCharset) {
+    const headerDecoded = tryDecode(headerCharset);
+    if (headerDecoded !== null) return headerDecoded;
+  }
+  const metaDecoded = tryDecode(sniffHtmlMetaCharset(body, contentType));
+  if (metaDecoded !== null) return metaDecoded;
   return body.toString('utf-8').replace(/^\uFEFF/, '');
 }
 
@@ -339,9 +427,11 @@ export async function handleWebFetch(params: {
 
   // ── Phase 1 & 2: HTTP fetch with UA rotation + 反爬增强 ──
   let lastError = '';
+  let fetchAttempts = 0;
   const maxAttempts = shouldRetry ? FETCH_MAX_RETRIES + 1 : 1;
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    fetchAttempts++;
     if (attempt > 0) {
       const baseDelay = FETCH_RETRY_DELAYS[attempt - 1] || 5000;
       const delay = jitter(baseDelay);
@@ -398,9 +488,7 @@ export async function handleWebFetch(params: {
 
       let text = decodeResponseText(safe.body, contentType);
       // 空 content-type 时按内容嗅探；拦截页必须在 HTML→文本转换之前检测。
-      const isHTML =
-        contentTypeLower.includes('html') ||
-        (!contentTypeLower && /^\s*<(?:!doctype\s+html|html|head|body|meta|title|div|p|article|section)\b/i.test(text));
+      const isHTML = contentTypeLower.includes('html') || (!contentTypeLower && HTML_SNIFF_RE.test(text));
       const blocked = isHTML && isBlockedPage(text);
 
       if (isHTML) {
@@ -523,7 +611,7 @@ export async function handleWebFetch(params: {
         status: 200,
         truncated: maxChars > 0 && browserResult.text.length >= maxChars,
         length: browserResult.text.length,
-        retries: maxAttempts,
+        retries: Math.max(0, fetchAttempts - 1),
         method: 'browser(fallback)',
       };
     }
@@ -546,6 +634,7 @@ async function handleWebSearchSearxng(
   maxResults: number,
   timeRange: string,
   _enhanceSnippets: boolean,
+  fallbackMeta?: { reason?: string },
 ): Promise<ToolResult> {
   const url = getSetting<string>('searxng_url', '');
   if (!String(url || '').trim()) {
@@ -711,6 +800,7 @@ async function handleWebSearchSearxng(
         });
       } catch (err) {
         if (pageno === 1) {
+          if (fallbackMeta) fallbackMeta.reason = `SearXNG 请求失败 (${(err as Error).message})`;
           return {
             success: false,
             error: `SearXNG 搜索失败 (${(err as Error).message})。请检查 SearXNG 实例是否运行正常：${url}。`,
@@ -725,7 +815,12 @@ async function handleWebSearchSearxng(
         break;
       }
       if (safe.status < 200 || safe.status >= 300) {
-        if (pageno === 1) return searchStatusError(safe.status, apiUrl);
+        if (pageno === 1) {
+          if (fallbackMeta && safe.status >= 500) {
+            fallbackMeta.reason = `SearXNG 服务异常 (HTTP ${safe.status})`;
+          }
+          return searchStatusError(safe.status, apiUrl);
+        }
         sendLog(
           'warn',
           `🔍 SearXNG 翻页失败`,
@@ -823,6 +918,11 @@ async function handleWebSearchSearxng(
         .filter(([engine]) => engine)
         .map(([engine, reason]) => `${engine}: ${reason}`)
         .join('; ');
+      // 有引擎报错却 0 结果，说明实例上游搜索能力受损（而非关键词真的无结果）；
+      // 交给外层回退内置引擎，避免搜索整体不可用。
+      if (fallbackMeta && allUnresponsive.length > 0) {
+        fallbackMeta.reason = `实例引擎全部不可用${unavailable ? `（不可用引擎: ${unavailable}）` : ''}`;
+      }
       return {
         success: false,
         error: `SearXNG 未返回任何结果，请尝试其他关键词或调整搜索引擎配置${unavailable ? `（不可用引擎: ${unavailable}）` : ''}`,
@@ -865,10 +965,254 @@ async function handleWebSearchSearxng(
   }
 }
 
+/** 把内置引擎结果标记为 SearXNG 回退结果（保留原有结果与自动抓取内容）。 */
+function annotateSearxngFallback(result: ToolResult, reason: string): ToolResult {
+  if (!result.success) return result;
+  const searchResult = result as SearchToolResult;
+  searchResult._mode = 'builtin';
+  searchResult._fallback_from = 'searxng';
+  searchResult._fallback_reason = reason;
+  const engineStats = { ...((searchResult.engine_stats as Record<string, string> | undefined) || {}) };
+  engineStats.searxng = `已回退内置引擎（${reason}）`;
+  searchResult.engine_stats = engineStats;
+  if (typeof searchResult.formatted === 'string') {
+    const firstNewline = searchResult.formatted.indexOf('\n');
+    const note = `[SearXNG 不可用: ${reason} — 已自动回退内置搜索引擎]`;
+    searchResult.formatted =
+      firstNewline >= 0
+        ? `${searchResult.formatted.slice(0, firstNewline + 1)}${note}\n${searchResult.formatted.slice(firstNewline + 1)}`
+        : `${note}\n${searchResult.formatted}`;
+  }
+  return searchResult;
+}
+
+/**
+ * 内置四引擎搜索 — 并行请求 Bing / 百度 / 搜狗 / 360搜索，智能排序后返回。
+ * 同时作为 SearXNG 上游引擎不可用/服务异常时的自动回退路径。
+ */
+async function handleWebSearchBuiltin(
+  query: string,
+  maxResults: number,
+  timeRange: string,
+  enhanceSnippets: boolean,
+): Promise<ToolResult> {
+  const cacheKey = `${query}|${maxResults}|${timeRange}|${enhanceSnippets ? 'enhanced' : 'plain'}`;
+
+  // ── 时间范围 → URL 参数映射 ──
+  let bingFreshness = '';
+  if (timeRange) {
+    const tr = timeRange.toLowerCase();
+    if (tr === 'day' || tr === '1d' || tr === '一天') {
+      bingFreshness = 'Day';
+    } else if (tr === 'week' || tr === '1w' || tr === '一周') {
+      bingFreshness = 'Week';
+    } else if (tr === 'month' || tr === '1m' || tr === '一月') {
+      bingFreshness = 'Month';
+    }
+  }
+
+  // ── 1. 检查缓存 ──
+  const cached = cacheGet(cacheKey);
+  if (cached) {
+    sendLog('success', `🔍 web_search 缓存命中`, `"${query}" → ${cached.results.length} 条`);
+    const cachedResult = buildSearchResponse(cached.results, maxResults, true, undefined, query);
+    cachedResult._mode = 'builtin';
+    return cachedResult;
+  }
+
+  sendLog('info', `🔍 web_search`, `"${query}" (${maxResults} 条) [并行]`);
+
+  // ── 2. 并行请求所有搜索引擎（走 safe-http：整包超时/大小限制/重定向逐跳校验/字符集解码）──
+  const fetchEnginePage = async (label: string, url: string): Promise<string> => {
+    const safe = await safeRequest(url, {
+      headers: buildFetchHeaders(url, 0),
+      timeoutMs: HTTP_TIMEOUT,
+      maxBytes: 4 * 1024 * 1024,
+      onExceed: 'error',
+    });
+    if (safe.status < 200 || safe.status >= 300) throw new Error(`${label} HTTP ${safe.status}`);
+    return decodeResponseText(safe.body, String(safe.headers['content-type'] || 'text/html'));
+  };
+  const engines: Array<{
+    name: string;
+    weight: number;
+    fetcher: () => Promise<Array<{ title: string; url: string; snippet: string }>>;
+  }> = [
+    {
+      name: 'bing',
+      weight: 90,
+      fetcher: async () => {
+        const bingUrl = `https://www.bing.com/search?q=${encodeURIComponent(query)}&count=${maxResults}${bingFreshness ? '&freshness=' + bingFreshness : ''}`;
+        return parseBingResults(await fetchEnginePage('Bing', bingUrl), maxResults);
+      },
+    },
+    {
+      name: 'baidu',
+      weight: 80,
+      fetcher: async () => {
+        const baiduUrl = `https://www.baidu.com/s?wd=${encodeURIComponent(query)}&rn=${maxResults}`;
+        return parseBaiduResults(await fetchEnginePage('百度', baiduUrl), maxResults);
+      },
+    },
+    {
+      name: 'sogou',
+      weight: 75,
+      fetcher: async () => {
+        const sogouUrl = `https://www.sogou.com/web?query=${encodeURIComponent(query)}`;
+        return parseSogouResults(await fetchEnginePage('搜狗', sogouUrl), maxResults);
+      },
+    },
+    {
+      name: '360搜索',
+      weight: 75,
+      fetcher: async () => {
+        const soUrl = `https://www.so.com/s?q=${encodeURIComponent(query)}`;
+        return parse360Results(await fetchEnginePage('360', soUrl), maxResults);
+      },
+    },
+  ];
+
+  // 所有引擎并行执行，收集结果
+  const settled = await Promise.allSettled(
+    engines.map((e) => e.fetcher().then((results) => ({ engine: e.name, results }))),
+  );
+
+  // 汇总各引擎结果，合并去重（保留引擎和权重信息）
+  const engineWeights = new Map(engines.map((e) => [e.name, e.weight]));
+  const allResults: Array<{
+    title: string;
+    url: string;
+    snippet: string;
+    engine: string;
+    weight: number;
+    reachable?: boolean;
+    _enhanced?: boolean;
+  }> = [];
+  const seenUrls = new Set<string>();
+  const engineStats: Record<string, string> = {};
+
+  for (let i = 0; i < settled.length; i++) {
+    const s = settled[i];
+    const engineName = engines[i].name;
+    if (s.status === 'fulfilled') {
+      const r = s.value;
+      engineStats[engineName] = `${r.results.length} 条`;
+      for (const item of r.results) {
+        const normalized = normalizeResultUrl(item.url);
+        if (normalized && !seenUrls.has(normalized)) {
+          seenUrls.add(normalized);
+          allResults.push({ ...item, engine: engineName, weight: engineWeights.get(engineName) || 50 });
+        }
+      }
+    } else {
+      engineStats[engineName] = `失败: ${(s.reason as Error)?.message || 'timeout'}`;
+      sendLog('warn', `🔍 ${engineName} 搜索失败`, (s.reason as Error)?.message || '未知');
+    }
+  }
+
+  if (allResults.length === 0) {
+    const failed = Object.entries(engineStats)
+      .map(([engine, stat]) => `${engine}: ${stat}`)
+      .join('; ');
+    return {
+      success: false,
+      error: `所有搜索引擎均未返回结果，请尝试其他关键词${failed ? `（${failed}）` : ''}`,
+    };
+  }
+
+  // ── 3. 清理摘要 ──
+  for (const r of allResults) {
+    r.title = r.title
+      .replace(/<[^>]+>/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    r.snippet = r.snippet
+      .replace(/<[^>]+>/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  // ── 4. URL 可达性预检（只取响应头，立即取消 body 下载）+ 质量评分 ──
+  const topResults = allResults.slice(0, Math.min(maxResults * 2, allResults.length)); // 多检查一些用于排序
+  const CONCURRENCY = 5;
+  for (let i = 0; i < topResults.length; i += CONCURRENCY) {
+    const batch = topResults.slice(i, i + CONCURRENCY);
+    const checks = batch.map(async (r) => {
+      try {
+        // 可达性预检也走安全传输：3xx 会逐跳校验，内网/环回直接拒绝。
+        // maxBytes=1 让响应在首字节后立即停止，避免传输完整页面。
+        const resp = await safeRequest(r.url, {
+          headers: {
+            'User-Agent': UA_POOL[0],
+            Accept: 'text/html,*/*',
+          },
+          timeoutMs: 3000,
+          maxBytes: 1,
+          onExceed: 'truncate',
+        });
+        r.reachable = resp.status >= 200 && resp.status < 400;
+      } catch {
+        r.reachable = false;
+      }
+    });
+    await Promise.allSettled(checks);
+  }
+
+  // ── 5. 智能排序：可达优先 + 引擎权重 + 摘要质量 ──
+  const scored = topResults.map((r) => {
+    let score = (r.weight / 100) * 50; // 引擎权重贡献 50%
+    if (r.reachable === true)
+      score += 30; // 可达 +30
+    else if (r.reachable === false) score -= 20; // 不可达 -20
+    // 摘要质量：越长越好（上限100字符），有内容的加分
+    const snippetLen = Math.min(r.snippet.length, 100);
+    score += (snippetLen / 100) * 20; // 摘要质量贡献 20%
+    return { ...r, _score: Math.round(score * 10) / 10 };
+  });
+
+  scored.sort((a, b) => b._score - a._score);
+
+  // ── 5.5 摘要自动增强：snippet 太短/为空时，用 web_fetch 补充 top 3 ──
+  if (enhanceSnippets) {
+    const needEnhance = scored
+      .slice(0, Math.min(5, maxResults))
+      .filter((r) => r.snippet.length < 30 && r.reachable !== false);
+    if (needEnhance.length > 0) {
+      sendLog('info', `🔍 自动补充摘要`, `${needEnhance.length} 个结果摘要过短，尝试 web_fetch`);
+      const enhanced = await Promise.allSettled(
+        needEnhance.slice(0, 3).map(async (r) => {
+          try {
+            const fetchResult = await handleWebFetch({ url: r.url, max_chars: 500, retry: false });
+            if (fetchResult.success && fetchResult.content) {
+              const text = String(fetchResult.content).replace(/\s+/g, ' ').trim();
+              r.snippet = text.length > 200 ? text.slice(0, 200) + '…' : text;
+              r._enhanced = true;
+            }
+          } catch {
+            /* enhancement is optional */
+          }
+        }),
+      );
+      const enhancedCount = enhanced.filter((e) => e.status === 'fulfilled').length;
+      if (enhancedCount > 0) sendLog('success', `🔍 摘要增强完成`, `${enhancedCount} 个`);
+    }
+  }
+
+  // 截取最终结果
+  const finalResults = scored.slice(0, maxResults);
+
+  // ── 6. 缓存结果 ──
+  cacheSet(cacheKey, { results: finalResults, time: Date.now() });
+
+  const finalResult = buildSearchResponse(finalResults, maxResults, false, engineStats, query);
+  finalResult._mode = 'builtin';
+  return finalResult;
+}
+
 /**
  * Web Search — 联网搜索（并行多引擎 + LRU 缓存 + 智能排序 + 时间过滤 + 摘要增强）
  * 同时请求 Bing / 百度 / 搜狗 / 360搜索，智能排序后返回
- * 如果启用了 SearXNG，则使用 SearXNG JSON API 替代
+ * 如果启用了 SearXNG，则使用 SearXNG JSON API；实例引擎不可用/服务异常时自动回退内置引擎
  */
 export async function handleWebSearch(params: {
   query: string;
@@ -913,222 +1257,46 @@ export async function handleWebSearch(params: {
         `🔍 web_search → SearXNG 模式`,
         `"${query}" | 抓取=${fetchTop}条 ${fetchMode === 'random' ? '随机' : '顺序'}`,
       );
-      result = await handleWebSearchSearxng(query, maxResults, timeRange, enhanceSnippets);
-    } else {
-      sendLog('info', `🔍 web_search → 内置引擎`, `"${query}" | 抓取=${fetchTop}条 顺序`);
-      result = await (async () => {
-        const cacheKey = `${query}|${maxResults}|${timeRange}|${enhanceSnippets ? 'enhanced' : 'plain'}`;
 
-        // ── 时间范围 → URL 参数映射 ──
-        let bingFreshness = '';
-        if (timeRange) {
-          const tr = timeRange.toLowerCase();
-          if (tr === 'day' || tr === '1d' || tr === '一天') {
-            bingFreshness = 'Day';
-          } else if (tr === 'week' || tr === '1w' || tr === '一周') {
-            bingFreshness = 'Week';
-          } else if (tr === 'month' || tr === '1m' || tr === '一月') {
-            bingFreshness = 'Month';
-          }
-        }
-
-        // ── 1. 检查缓存 ──
-        const cached = cacheGet(cacheKey);
-        if (cached) {
-          sendLog('success', `🔍 web_search 缓存命中`, `"${query}" → ${cached.results.length} 条`);
-          const cachedResult = buildSearchResponse(cached.results, maxResults, true, undefined, query);
-          cachedResult._mode = 'builtin';
-          return cachedResult;
-        }
-
-        sendLog('info', `🔍 web_search`, `"${query}" (${maxResults} 条) [并行]`);
-
-        // ── 2. 并行请求所有搜索引擎（走 safe-http：整包超时/大小限制/重定向逐跳校验/字符集解码）──
-        const fetchEnginePage = async (label: string, url: string): Promise<string> => {
-          const safe = await safeRequest(url, {
-            headers: buildFetchHeaders(url, 0),
-            timeoutMs: HTTP_TIMEOUT,
-            maxBytes: 4 * 1024 * 1024,
-            onExceed: 'error',
-          });
-          if (safe.status < 200 || safe.status >= 300) throw new Error(`${label} HTTP ${safe.status}`);
-          return decodeResponseText(safe.body, String(safe.headers['content-type'] || 'text/html'));
-        };
-        const engines: Array<{
-          name: string;
-          weight: number;
-          fetcher: () => Promise<Array<{ title: string; url: string; snippet: string }>>;
-        }> = [
-          {
-            name: 'bing',
-            weight: 90,
-            fetcher: async () => {
-              const bingUrl = `https://www.bing.com/search?q=${encodeURIComponent(query)}&count=${maxResults}${bingFreshness ? '&freshness=' + bingFreshness : ''}`;
-              return parseBingResults(await fetchEnginePage('Bing', bingUrl), maxResults);
-            },
-          },
-          {
-            name: 'baidu',
-            weight: 80,
-            fetcher: async () => {
-              const baiduUrl = `https://www.baidu.com/s?wd=${encodeURIComponent(query)}&rn=${maxResults}`;
-              return parseBaiduResults(await fetchEnginePage('百度', baiduUrl), maxResults);
-            },
-          },
-          {
-            name: 'sogou',
-            weight: 75,
-            fetcher: async () => {
-              const sogouUrl = `https://www.sogou.com/web?query=${encodeURIComponent(query)}`;
-              return parseSogouResults(await fetchEnginePage('搜狗', sogouUrl), maxResults);
-            },
-          },
-          {
-            name: '360搜索',
-            weight: 75,
-            fetcher: async () => {
-              const soUrl = `https://www.so.com/s?q=${encodeURIComponent(query)}`;
-              return parse360Results(await fetchEnginePage('360', soUrl), maxResults);
-            },
-          },
-        ];
-
-        // 所有引擎并行执行，收集结果
-        const settled = await Promise.allSettled(
-          engines.map((e) => e.fetcher().then((results) => ({ engine: e.name, results }))),
-        );
-
-        // 汇总各引擎结果，合并去重（保留引擎和权重信息）
-        const engineWeights = new Map(engines.map((e) => [e.name, e.weight]));
-        const allResults: Array<{
-          title: string;
-          url: string;
-          snippet: string;
-          engine: string;
-          weight: number;
-          reachable?: boolean;
-          _enhanced?: boolean;
-        }> = [];
-        const seenUrls = new Set<string>();
-        const engineStats: Record<string, string> = {};
-
-        for (let i = 0; i < settled.length; i++) {
-          const s = settled[i];
-          const engineName = engines[i].name;
-          if (s.status === 'fulfilled') {
-            const r = s.value;
-            engineStats[engineName] = `${r.results.length} 条`;
-            for (const item of r.results) {
-              const normalized = normalizeResultUrl(item.url);
-              if (normalized && !seenUrls.has(normalized)) {
-                seenUrls.add(normalized);
-                allResults.push({ ...item, engine: engineName, weight: engineWeights.get(engineName) || 50 });
-              }
-            }
-          } else {
-            engineStats[engineName] = `失败: ${(s.reason as Error)?.message || 'timeout'}`;
-            sendLog('warn', `🔍 ${engineName} 搜索失败`, (s.reason as Error)?.message || '未知');
-          }
-        }
-
-        if (allResults.length === 0) {
-          const failed = Object.entries(engineStats)
-            .map(([engine, stat]) => `${engine}: ${stat}`)
-            .join('; ');
-          return {
+      const fingerprint = buildSearxngFingerprint();
+      const cooldownReason = getSearxngCooldown(fingerprint);
+      if (cooldownReason) {
+        // 冷却期内直接走内置引擎，避免 Agent Loop 反复等待同一个故障实例
+        const cooldownFallbackReason = `SearXNG 冷却中（${cooldownReason}）`;
+        sendLog('warn', `🔍 SearXNG 冷却中，直接使用内置引擎`, cooldownReason);
+        const fallbackResult = await handleWebSearchBuiltin(query, maxResults, timeRange, enhanceSnippets);
+        if (fallbackResult.success) {
+          result = annotateSearxngFallback(fallbackResult, cooldownFallbackReason);
+        } else {
+          result = {
             success: false,
-            error: `所有搜索引擎均未返回结果，请尝试其他关键词${failed ? `（${failed}）` : ''}`,
+            error: `SearXNG 暂时不可用（${cooldownFallbackReason}），内置引擎回退也失败: ${String(fallbackResult.error || '未知错误')}`,
           };
         }
-
-        // ── 3. 清理摘要 ──
-        for (const r of allResults) {
-          r.title = r.title
-            .replace(/<[^>]+>/g, '')
-            .replace(/\s+/g, ' ')
-            .trim();
-          r.snippet = r.snippet
-            .replace(/<[^>]+>/g, '')
-            .replace(/\s+/g, ' ')
-            .trim();
-        }
-
-        // ── 4. URL 可达性预检（只取响应头，立即取消 body 下载）+ 质量评分 ──
-        const topResults = allResults.slice(0, Math.min(maxResults * 2, allResults.length)); // 多检查一些用于排序
-        const CONCURRENCY = 5;
-        for (let i = 0; i < topResults.length; i += CONCURRENCY) {
-          const batch = topResults.slice(i, i + CONCURRENCY);
-          const checks = batch.map(async (r) => {
-            try {
-              // 可达性预检也走安全传输：3xx 会逐跳校验，内网/环回直接拒绝。
-              // maxBytes=1 让响应在首字节后立即停止，避免传输完整页面。
-              const resp = await safeRequest(r.url, {
-                headers: {
-                  'User-Agent': UA_POOL[0],
-                  Accept: 'text/html,*/*',
-                },
-                timeoutMs: 3000,
-                maxBytes: 1,
-                onExceed: 'truncate',
-              });
-              r.reachable = resp.status >= 200 && resp.status < 400;
-            } catch {
-              r.reachable = false;
-            }
-          });
-          await Promise.allSettled(checks);
-        }
-
-        // ── 5. 智能排序：可达优先 + 引擎权重 + 摘要质量 ──
-        const scored = topResults.map((r) => {
-          let score = (r.weight / 100) * 50; // 引擎权重贡献 50%
-          if (r.reachable === true)
-            score += 30; // 可达 +30
-          else if (r.reachable === false) score -= 20; // 不可达 -20
-          // 摘要质量：越长越好（上限100字符），有内容的加分
-          const snippetLen = Math.min(r.snippet.length, 100);
-          score += (snippetLen / 100) * 20; // 摘要质量贡献 20%
-          return { ...r, _score: Math.round(score * 10) / 10 };
-        });
-
-        scored.sort((a, b) => b._score - a._score);
-
-        // ── 5.5 摘要自动增强：snippet 太短/为空时，用 web_fetch 补充 top 3 ──
-        if (enhanceSnippets) {
-          const needEnhance = scored
-            .slice(0, Math.min(5, maxResults))
-            .filter((r) => r.snippet.length < 30 && r.reachable !== false);
-          if (needEnhance.length > 0) {
-            sendLog('info', `🔍 自动补充摘要`, `${needEnhance.length} 个结果摘要过短，尝试 web_fetch`);
-            const enhanced = await Promise.allSettled(
-              needEnhance.slice(0, 3).map(async (r) => {
-                try {
-                  const fetchResult = await handleWebFetch({ url: r.url, max_chars: 500, retry: false });
-                  if (fetchResult.success && fetchResult.content) {
-                    const text = String(fetchResult.content).replace(/\s+/g, ' ').trim();
-                    r.snippet = text.length > 200 ? text.slice(0, 200) + '…' : text;
-                    r._enhanced = true;
-                  }
-                } catch {
-                  /* enhancement is optional */
-                }
-              }),
-            );
-            const enhancedCount = enhanced.filter((e) => e.status === 'fulfilled').length;
-            if (enhancedCount > 0) sendLog('success', `🔍 摘要增强完成`, `${enhancedCount} 个`);
+      } else {
+        const fallbackMeta: { reason?: string } = {};
+        const searxngResult = await handleWebSearchSearxng(query, maxResults, timeRange, enhanceSnippets, fallbackMeta);
+        if (searxngResult.success || !fallbackMeta.reason) {
+          result = searxngResult;
+        } else {
+          const reason = fallbackMeta.reason;
+          sendLog('warn', `🔍 SearXNG 不可用，回退内置搜索引擎`, reason);
+          startSearxngCooldown(fingerprint, reason);
+          const fallbackResult = await handleWebSearchBuiltin(query, maxResults, timeRange, enhanceSnippets);
+          if (fallbackResult.success) {
+            result = annotateSearxngFallback(fallbackResult, reason);
+          } else {
+            result = {
+              success: false,
+              error: `SearXNG 不可用（${reason}），内置引擎回退也失败: ${String(fallbackResult.error || '未知错误')}`,
+              ...(searxngResult._searxng_url ? { _searxng_url: searxngResult._searxng_url } : {}),
+            };
           }
         }
-
-        // 截取最终结果
-        const finalResults = scored.slice(0, maxResults);
-
-        // ── 6. 缓存结果 ──
-        cacheSet(cacheKey, { results: finalResults, time: Date.now() });
-
-        const finalResult = buildSearchResponse(finalResults, maxResults, false, engineStats, query);
-        finalResult._mode = 'builtin';
-        return finalResult;
-      })();
+      }
+    } else {
+      sendLog('info', `🔍 web_search → 内置引擎`, `"${query}" | 抓取=${fetchTop}条 顺序`);
+      result = await handleWebSearchBuiltin(query, maxResults, timeRange, enhanceSnippets);
     }
 
     // ── 自动抓取前 N 条完整内容 ──

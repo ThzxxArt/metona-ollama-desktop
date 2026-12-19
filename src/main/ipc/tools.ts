@@ -58,7 +58,7 @@ function summarizeResult(toolName: string, result: Record<string, unknown>): str
     case 'web_fetch':
       return `${result.status} | ${result.length} chars`;
     case 'web_search':
-      return `[${String(result._mode) === 'searxng' ? 'SearXNG' : '内置'}] "${result.query}" → ${result.total} 条结果`;
+      return `[${String(result._mode) === 'searxng' ? 'SearXNG' : result._fallback_from === 'searxng' ? '内置回退' : '内置'}] "${result.query}" → ${result.total} 条结果`;
     case 'edit_file':
       return `${result.path} (${result.replaceCount} 处替换)`;
     case 'download_file':

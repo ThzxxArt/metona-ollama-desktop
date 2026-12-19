@@ -1,4 +1,4 @@
-# 测试指南（0.19.5）
+# 测试指南（0.19.6）
 
 ## 1. 分层
 
@@ -59,6 +59,7 @@
 | 回归 | 网络 0.19.3：SearXNG Basic/Bearer 认证/URL 规范化/结果清洗/危险 URL 过滤/去重大小写/稀疏分页/错误诊断/HTML charset；web_fetch Content-Type/charset/BOM/HTML 嗅探；内置引擎 safe-http 与 GBK；safe-http 跨域剥离认证头与 IPv6/NAT64 SSRF；HTML Unicode 数字实体；SearXNG 配置保存 | `tests/main-tools-web.test.ts`、`tests/security-safe-http.test.ts`、`tests/html-utils.test.ts`、`tests/ui-components-panels.test.ts` |
 | 回归 | 网络 0.19.4：SearXNG JSON 5 分钟缓存与配置键隔离、默认语言自动检测；Markdown pre/code 占位符保真；相关性单字中文/数字词；extract_mode 大小写；保存成功提示；safe-http 响应头后正文卡住超时/正文读取中止 | `tests/main-tools-web.test.ts`、`tests/html-utils.test.ts`、`tests/security-safe-http.test.ts`、`tests/ui-components-panels.test.ts` |
 | 回归 | 网络 0.19.5：自动抓取详情页缓存、web_fetch 重定向后私网错误快失败、回退失败保留 HTTP/超时/网络错误、短拦截页单次浏览器尝试、HTML 嗅探 content_type、SearXNG 旧明文 Key 仅持久化成功才清理 | `tests/main-tools-web.test.ts`、`tests/ui-components-panels.test.ts` |
+| 回归 | 网络 0.19.6：SearXNG 全部引擎不可用/5xx 自动回退内置四引擎、60 秒冷却与配置变化/到期重试、401/403 不回退；HTML meta/XML charset 与 UTF-16 BOM 解码；web_fetch meta-only GBK、h1/注释 HTML 嗅探、retries 计数；搜索/抓取确定性错误不重试 | `tests/main-tools-web.test.ts`、`tests/agent-safety.test.ts` |
 | E2E  | Playwright Electron：设置、连接、工具面板                                                                               | `tests/e2e/*.spec.ts`                                     |
 
 ## 2. 常用命令
@@ -84,10 +85,10 @@ xvfb-run -a npm run test:e2e
 
 - 测试文件：96
 - E2E 文件：2（`tests/e2e/app.spec.ts` 与 `tests/e2e/layout.spec.ts`）
-- 通过：2242（2 skipped，均为平台条件跳过）
+- 通过：2250（2 skipped，均为平台条件跳过）
 - 跳过：2
-- 单元覆盖率（全仓 `src/**/*.ts`）：statements 94.43% / branches 85.57% / functions 95.44% / lines 95.90%
-- E2E 合并后覆盖率：statements 97.96% / branches 86.78% / functions 96.06% / lines 98.36%
+- 单元覆盖率（全仓 `src/**/*.ts`）：statements 94.45% / branches 85.61% / functions 95.46% / lines 95.91%
+- E2E 合并后覆盖率：statements 97.96% / branches 86.81% / functions 96.07% / lines 98.36%
 
 ## 4. 覆盖率门槛
 

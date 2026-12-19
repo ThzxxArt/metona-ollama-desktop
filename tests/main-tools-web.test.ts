@@ -112,6 +112,7 @@ import {
   decodeResponseText,
   setHTTPTimeout,
   getHTTPTimeout,
+  resetWebSearchState,
 } from '../src/main/tools/web.js';
 
 type RespOpts = {
@@ -197,6 +198,7 @@ beforeEach(() => {
   fetchMock.mockReset();
   vi.stubGlobal('fetch', fetchMock);
   setHTTPTimeout(900_000);
+  resetWebSearchState();
 });
 
 afterEach(() => {
@@ -388,6 +390,7 @@ describe('web_fetch 重试与浏览器回退', () => {
     expect(r.method).toBe('browser(fallback)');
     expect(r.status).toBe(200);
     expect(String(r.content)).toContain('browser rendered');
+    expect(r.retries).toBe(0);
     expect(h.browserOpen).toHaveBeenCalledTimes(1);
     expect(h.browserClose).toHaveBeenCalled();
   });
@@ -486,14 +489,14 @@ describe('web_fetch 重试与浏览器回退', () => {
     expect(h.browserOpen).toHaveBeenCalledTimes(1);
   });
 
-  it('网络错误在最后一次尝试后回退浏览器', async () => {
+  it('网络错误在最后一次尝试后回退浏览器，retries 记录实际重试次数', async () => {
     fetchMock.mockRejectedValue(new Error('ECONNREFUSED'));
     h.browserExtract.mockResolvedValueOnce({ success: true, text: 'fallback text '.repeat(20) });
     vi.useFakeTimers();
     const r = await advanceUntilSettled(handleWebFetch({ url: 'https://example.com/net-fallback', retry: false }));
     expect(r.success).toBe(true);
     expect(r.method).toBe('browser(fallback)');
-    expect(r.retries).toBe(1);
+    expect(r.retries).toBe(0);
   });
 
   it('浏览器打开抛异常时安全关闭并返回错误', async () => {
@@ -679,11 +682,12 @@ describe('web_search SearXNG', () => {
     expect(second).not.toContain('time_range=');
   });
 
-  it('首页 HTTP 失败返回 SearXNG 错误', async () => {
+  it('首页 HTTP 失败且回退也失败时返回组合错误', async () => {
     fetchMock.mockResolvedValueOnce(makeJsonResponse({}, 502));
     const r = await handleWebSearch({ query: 'fail' });
     expect(r.success).toBe(false);
     expect(String(r.error)).toContain('HTTP 502');
+    expect(String(r.error)).toContain('内置引擎回退也失败');
     expect(String(r._searxng_url)).toContain('searx.example');
   });
 
@@ -966,12 +970,13 @@ describe('web_search SearXNG 深度边界', () => {
     expect(init.headers.Authorization).toBe('Bearer legacy-secret');
   });
 
-  it.each([401, 403])('HTTP %s 返回认证失败提示', async (status) => {
+  it.each([401, 403])('HTTP %s 返回认证失败提示且不回退内置引擎', async (status) => {
     fetchMock.mockResolvedValueOnce(makeJsonResponse({}, status));
     const r = await handleWebSearch({ query: `auth-${status}` });
     expect(r.success).toBe(false);
     expect(String(r.error)).toContain(`HTTP ${status}`);
     expect(String(r.error)).toContain('认证失败');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it('清洗标签/实体/Unicode，过滤危险 URL，按规范化 URL 去重但保留路径大小写', async () => {
@@ -1021,7 +1026,7 @@ describe('web_search SearXNG 深度边界', () => {
     expect(String(badTop.error)).toContain('顶层不是对象');
   });
 
-  it('空结果时附带不可用引擎原因', async () => {
+  it('空结果时附带不可用引擎原因，回退内置引擎也失败时合并错误', async () => {
     mockSearxngJson({
       results: [],
       unresponsive_engines: [
@@ -1034,6 +1039,122 @@ describe('web_search SearXNG 深度边界', () => {
     expect(String(r.error)).toContain('不可用引擎');
     expect(String(r.error)).toContain('brave: HTTP error');
     expect(String(r.error)).toContain('google: access denied');
+    expect(String(r.error)).toContain('内置引擎回退也失败');
+  });
+
+  it('实例引擎全部不可用时自动回退内置四引擎并标注回退原因', async () => {
+    h.settings.set('fetch_count', 0);
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.includes('searx.example/search')) {
+        return makeJsonResponse({
+          query: 'mina',
+          results: [],
+          unresponsive_engines: [
+            ['brave', 'Suspended: HTTP error'],
+            ['duckduckgo', 'Suspended: access denied'],
+            ['google', 'Suspended: access denied'],
+            ['startpage', 'parsing error'],
+          ],
+        });
+      }
+      if (url.includes('bing.com')) {
+        return makeResponse(
+          `<li class="b_algo"><a href="https://mina.test/bing">名井南 资料</a><p>TWICE Mina 个人资料</p></li>`,
+        );
+      }
+      if (url.includes('baidu.com')) {
+        return makeResponse(
+          `<div class="result"><h3 class="t"><a href="https://mina.test/baidu">名井南 百度百科</a></h3><div class="c-abstract">Mina 简介</div></div>`,
+        );
+      }
+      if (url.includes('sogou.com') || url.includes('so.com')) return makeResponse('');
+      return makeResponse('detail content '.repeat(20), { contentType: 'text/plain' });
+    });
+    const r = await handleWebSearch({ query: '名井南 Mina TWICE', enhance_snippets: false, max_results: 5 });
+    expect(r.success).toBe(true);
+    expect(r._mode).toBe('builtin');
+    expect(r._fallback_from).toBe('searxng');
+    expect(String(r._fallback_reason)).toContain('brave: Suspended: HTTP error');
+    expect(String(r._fallback_reason)).toContain('google: Suspended: access denied');
+    expect(String((r.engine_stats as Record<string, string>).searxng)).toContain('已回退内置引擎');
+    expect(String(r.formatted)).toContain('已自动回退内置搜索引擎');
+    const results = r.results as Array<{ engine: string; title: string }>;
+    expect(results.some((x) => x.engine === 'bing')).toBe(true);
+    expect(results.some((x) => x.engine === 'baidu')).toBe(true);
+    expect(r._fetched_count).toBeGreaterThanOrEqual(1);
+    expect(h.sendLog.mock.calls.some((c) => String(c[1]).includes('回退内置搜索引擎'))).toBe(true);
+  });
+
+  it('SearXNG HTTP 5xx 时自动回退内置引擎', async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.includes('searx.example/search')) return makeJsonResponse({}, 502);
+      if (url.includes('bing.com')) {
+        return makeResponse(`<li class="b_algo"><a href="https://fallback.test/1">Fallback</a><p>snippet</p></li>`);
+      }
+      if (url.includes('baidu.com') || url.includes('sogou.com') || url.includes('so.com')) return makeResponse('');
+      return makeResponse('detail body '.repeat(20), { contentType: 'text/plain' });
+    });
+    const r = await handleWebSearch({ query: 'searx-502-fallback', enhance_snippets: false, max_results: 3 });
+    expect(r.success).toBe(true);
+    expect(r._fallback_from).toBe('searxng');
+    expect(String(r._fallback_reason)).toContain('HTTP 502');
+    expect(h.sendLog.mock.calls.some((c) => String(c[1]).includes('回退内置搜索引擎'))).toBe(true);
+  });
+
+  it('SearXNG 失败后 60 秒冷却期内直接使用内置引擎，配置变化与到期后重试', async () => {
+    let now = 1_000_000;
+    const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      h.settings.set('searxng_max_results', 5);
+      let searxngCalls = 0;
+      fetchMock.mockImplementation(async (url: string) => {
+        if (url.includes('searx.example/search')) {
+          searxngCalls++;
+          return makeJsonResponse({
+            results: [],
+            unresponsive_engines: [
+              ['brave', 'Suspended: HTTP error'],
+              ['google', 'Suspended: access denied'],
+            ],
+          });
+        }
+        if (url.includes('bing.com')) {
+          return makeResponse(
+            `<li class="b_algo"><a href="https://cooldown.test/1">Cooldown Result</a><p>snippet cooldown</p></li>`,
+          );
+        }
+        if (url.includes('baidu.com') || url.includes('sogou.com') || url.includes('so.com')) return makeResponse('');
+        return makeResponse('detail body '.repeat(20), { contentType: 'text/plain' });
+      });
+
+      const first = await handleWebSearch({ query: 'cooldown-one', enhance_snippets: false });
+      expect(first.success).toBe(true);
+      expect(first._fallback_from).toBe('searxng');
+      expect(searxngCalls).toBe(1);
+
+      now += 10_000;
+      const second = await handleWebSearch({ query: 'cooldown-two', enhance_snippets: false });
+      expect(second.success).toBe(true);
+      expect(second._fallback_from).toBe('searxng');
+      expect(String(second._fallback_reason)).toContain('冷却');
+      expect(searxngCalls).toBe(1);
+      expect(h.sendLog.mock.calls.some((c) => String(c[1]).includes('冷却中'))).toBe(true);
+
+      h.settings.set('searxng_engines', 'google');
+      const third = await handleWebSearch({ query: 'cooldown-three', enhance_snippets: false });
+      expect(third.success).toBe(true);
+      expect(third._fallback_from).toBe('searxng');
+      const callsAfterConfigChange = searxngCalls;
+      expect(callsAfterConfigChange).toBeGreaterThan(1);
+
+      now += 61_000;
+      const fourth = await handleWebSearch({ query: 'cooldown-four', enhance_snippets: false });
+      expect(fourth.success).toBe(true);
+      expect(fourth._fallback_from).toBe('searxng');
+      expect(searxngCalls).toBeGreaterThan(callsAfterConfigChange);
+    } finally {
+      nowSpy.mockRestore();
+    }
   });
 
   it('稀疏分页（单页少于 5 条）仍继续翻页直到无新结果', async () => {
@@ -1413,6 +1534,73 @@ describe('web_fetch 深度边界', () => {
   it('decodeResponseText 去除 UTF-8 BOM 并支持单引号/空格 charset', () => {
     expect(decodeResponseText(Buffer.from('\uFEFFhello', 'utf-8'), 'text/plain')).toBe('hello');
     expect(decodeResponseText(Buffer.from([0xc4, 0xe3, 0xba, 0xc3]), "text/html; Charset = 'GBK'")).toBe('你好');
+  });
+
+  it('decodeResponseText 在响应头缺省 charset 时嗅探 HTML meta/XML 声明', () => {
+    const gbkHello = Buffer.from([0xc4, 0xe3, 0xba, 0xc3]);
+    const metaCharset = Buffer.concat([
+      Buffer.from('<html><head><meta charset="gbk"></head><body>'),
+      gbkHello,
+      Buffer.from('</body></html>'),
+    ]);
+    expect(decodeResponseText(metaCharset, 'text/html')).toContain('你好');
+    expect(decodeResponseText(metaCharset, 'text/html; charset=x-unknown-encoding')).toContain('你好');
+
+    const httpEquiv = Buffer.concat([
+      Buffer.from('<html><head><meta http-equiv="Content-Type" content="text/html; charset=gb2312"></head><body>'),
+      gbkHello,
+      Buffer.from('</body></html>'),
+    ]);
+    expect(decodeResponseText(httpEquiv, '')).toContain('你好');
+
+    const xmlEnc = Buffer.concat([
+      Buffer.from('<?xml version="1.0" encoding="gbk"?><doc>'),
+      gbkHello,
+      Buffer.from('</doc>'),
+    ]);
+    expect(decodeResponseText(xmlEnc, 'application/xml')).toContain('你好');
+  });
+
+  it('decodeResponseText 按 UTF-16 BOM 解码，且响应头显式 UTF-8 优先于 meta', () => {
+    const utf16 = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('<html>你好</html>', 'utf16le')]);
+    expect(decodeResponseText(utf16, 'text/html')).toContain('你好');
+    const utf16be = Buffer.concat([
+      Buffer.from([0xfe, 0xff]),
+      Buffer.from([0x00, 0x3c, 0x00, 0x68, 0x00, 0x69, 0x00, 0x3e]),
+    ]);
+    expect(decodeResponseText(utf16be, 'text/html')).toContain('<hi>');
+
+    const utf8Html = Buffer.from('<html><head><meta charset="gbk"></head><body>你好</body></html>', 'utf-8');
+    expect(decodeResponseText(utf8Html, 'text/html; charset=utf-8')).toContain('你好');
+  });
+
+  it('web_fetch 响应头无 charset 时按 meta 声明解码 GBK 页面', async () => {
+    const gbk = Buffer.concat([
+      Buffer.from('<html><head><meta http-equiv="Content-Type" content="text/html; charset=gbk"></head><body><p>'),
+      Buffer.from([0xc4, 0xe3, 0xba, 0xc3]),
+      Buffer.from(`</p><p>${'body '.repeat(50)}</p></body></html>`),
+    ]);
+    fetchMock.mockResolvedValueOnce(
+      makeResponse('', {
+        contentType: 'text/html',
+        arrayBuffer: gbk.buffer.slice(gbk.byteOffset, gbk.byteOffset + gbk.byteLength),
+      }),
+    );
+    const r = await handleWebFetch({ url: 'https://example.com/meta-gbk' });
+    expect(r.success).toBe(true);
+    expect(String(r.content)).toContain('你好');
+    expect(String(r.content)).not.toContain('<meta');
+  });
+
+  it('空 content-type 嗅探 h1/前置注释 HTML 片段并返回 text/html', async () => {
+    fetchMock.mockResolvedValueOnce(
+      makeResponse(`<!-- banner --><h1>标题</h1><p>${'paragraph content '.repeat(20)}</p>`, { contentType: null }),
+    );
+    const r = await handleWebFetch({ url: 'https://example.com/sniff-h1' });
+    expect(r.success).toBe(true);
+    expect(String(r.content)).toContain('标题');
+    expect(String(r.content)).not.toContain('<h1>');
+    expect(r.content_type).toBe('text/html');
   });
 
   it('空 content-type 嗅探 <div>/<p> 片段并转为文本', async () => {

@@ -53,6 +53,17 @@ describe('classifyError', () => {
     expect(r.shouldRetry).toBe(true);
     expect(r.maxRetries).toBe(1);
   });
+
+  it('搜索/抓取的确定性失败分类为永久错误不重试', () => {
+    expect(classifyError('SearXNG 未返回任何结果，请尝试其他关键词（不可用引擎: google: access denied）').class).toBe(
+      'permanent',
+    );
+    expect(classifyError('所有搜索引擎均未返回结果，请尝试其他关键词').shouldRetry).toBe(false);
+    expect(classifyError('SearXNG 搜索失败 (HTTP 401)（认证失败：请检查 Basic 账号:密码）').shouldRetry).toBe(false);
+    expect(classifyError('SearXNG API 地址格式不正确').shouldRetry).toBe(false);
+    expect(classifyError('仅支持 http/https 协议').shouldRetry).toBe(false);
+    expect(classifyError('不支持的内容类型: application/pdf').shouldRetry).toBe(false);
+  });
 });
 
 describe('calculateBackoff', () => {
