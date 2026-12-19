@@ -15,7 +15,8 @@ const TRACE_FALLBACK_MAX = 200;
 
 function fallbackSaveTraces(traces: Array<Record<string, any>>): void {
   try {
-    const existing = JSON.parse(localStorage.getItem(TRACE_FALLBACK_KEY) || '[]');
+    const parsed: unknown = JSON.parse(localStorage.getItem(TRACE_FALLBACK_KEY) || '[]');
+    const existing = Array.isArray(parsed) ? parsed : [];
     const combined = [...existing, ...traces].slice(-TRACE_FALLBACK_MAX);
     localStorage.setItem(TRACE_FALLBACK_KEY, JSON.stringify(combined));
     if (traces.length > 0) {
@@ -69,7 +70,8 @@ export function getTraceFallbackBackup(): Array<Record<string, any>> {
   try {
     const raw = localStorage.getItem(TRACE_FALLBACK_KEY);
     if (!raw) return [];
-    return JSON.parse(raw) as Array<Record<string, any>>;
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as Array<Record<string, any>>) : [];
   } catch {
     return [];
   }

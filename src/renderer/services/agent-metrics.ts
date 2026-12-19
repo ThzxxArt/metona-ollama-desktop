@@ -71,7 +71,7 @@ export function recordIteration(ctx: LoopContext): void {
 
 /** 记录工具调用 */
 export function recordToolCall(name: string, status: string, durationMs?: number, runId?: string): void {
-  if (runId && currentMetricsRunId && runId !== currentMetricsRunId) return;
+  if (runId && runId !== currentMetricsRunId) return;
   if (!currentMetrics) return;
   currentMetrics.toolCalls.push({ name, status, duration: durationMs });
   if (status === 'error') {
@@ -85,7 +85,7 @@ export function recordToolCall(name: string, status: string, durationMs?: number
 
 /** 结束会话度量；传 runId 时只允许结束该 run 的 metrics */
 export function endSessionMetrics(runId?: string): SessionMetrics | null {
-  if (runId && currentMetricsRunId && runId !== currentMetricsRunId) return null;
+  if (runId && runId !== currentMetricsRunId) return null;
   if (!currentMetrics) return null;
   currentMetrics.endTime = Date.now();
   sessionMetricsHistory.push({ ...currentMetrics });

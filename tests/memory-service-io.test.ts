@@ -274,6 +274,11 @@ describe('记忆服务分支补齐', () => {
     expect(validateMemoryMd(`${H}## fact | id: mem_20260101_001 | importance: 5 | tags: a\nx\n`)).toEqual({
       valid: true,
     });
+    expect(
+      validateMemoryMd(
+        `${H}## fact | id: mem_20260101_001 | importance: 5 | tags: a\nx\n## fact | id: mem_20260101_001 | importance: 5 | tags: b\ny\n`,
+      ),
+    ).toMatchObject({ valid: false });
   });
 
   it('serializeMemoryMd 跳过空正文并保留 hits/last', () => {

@@ -391,5 +391,6 @@ export function getCurrentModelName(): string {
  * 模型标称上限可能不准确，因此不再用 min(模型值, 用户值) 静默钳制。
  */
 export function getEffectiveNumCtx(): number {
-  return state.get<number>(KEYS.NUM_CTX, 131072);
+  const value = state.get<number>(KEYS.NUM_CTX, 131072);
+  return Number.isFinite(value) && value > 0 ? value : 131072;
 }

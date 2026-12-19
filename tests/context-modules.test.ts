@@ -273,6 +273,32 @@ describe('会话摘要与检查点', () => {
     expect(formatSessionSummariesForContext([])).toBe('');
   });
 
+  it('从备份恢复时过滤非法项并规范化', () => {
+    const key = 'metona_session_summaries';
+    restoreSessionSummariesBackup([
+      null,
+      { id: 'bad' },
+      {
+        id: 'ok',
+        goal: 'g',
+        summary: 's',
+        createdAt: 'bad',
+        toolsUsed: ['read_file', 1],
+        keyFindings: ['k'],
+        tokenUsage: 3,
+      },
+    ] as never);
+    const stored = JSON.parse(localStorage.getItem(key)!) as Array<Record<string, unknown>>;
+    expect(stored).toHaveLength(1);
+    expect(stored[0]).toMatchObject({
+      id: 'ok',
+      createdAt: 0,
+      toolsUsed: ['read_file'],
+      keyFindings: ['k'],
+      tokenUsage: 3,
+    });
+  });
+
   it('摘要最多保留 10 条，非数组恢复安全返回，无 assistant 时摘要为空', () => {
     localStorage.removeItem('metona_session_summaries');
     for (let i = 0; i < 12; i++) {

@@ -36,27 +36,29 @@ function isSessionSummary(value: unknown): value is SessionSummary {
   return typeof record.id === 'string' && typeof record.goal === 'string' && typeof record.summary === 'string';
 }
 
+function normalizeSessionSummaries(parsed: unknown): SessionSummary[] {
+  if (!Array.isArray(parsed)) return [];
+  return parsed
+    .filter(isSessionSummary)
+    .slice(0, MAX_SESSION_SUMMARIES)
+    .map((summary) => ({
+      ...summary,
+      createdAt: typeof summary.createdAt === 'number' ? summary.createdAt : 0,
+      toolsUsed: Array.isArray(summary.toolsUsed)
+        ? summary.toolsUsed.filter((tool): tool is string => typeof tool === 'string')
+        : [],
+      keyFindings: Array.isArray(summary.keyFindings)
+        ? summary.keyFindings.filter((item): item is string => typeof item === 'string')
+        : [],
+      tokenUsage: typeof summary.tokenUsage === 'number' ? summary.tokenUsage : 0,
+    }));
+}
+
 export function loadSessionSummaries(): SessionSummary[] {
   try {
     const raw = localStorage.getItem(SESSION_SUMMARY_KEY);
     if (!raw) return [];
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-
-    return parsed
-      .filter(isSessionSummary)
-      .slice(0, MAX_SESSION_SUMMARIES)
-      .map((summary) => ({
-        ...summary,
-        createdAt: typeof summary.createdAt === 'number' ? summary.createdAt : 0,
-        toolsUsed: Array.isArray(summary.toolsUsed)
-          ? summary.toolsUsed.filter((tool): tool is string => typeof tool === 'string')
-          : [],
-        keyFindings: Array.isArray(summary.keyFindings)
-          ? summary.keyFindings.filter((item): item is string => typeof item === 'string')
-          : [],
-        tokenUsage: typeof summary.tokenUsage === 'number' ? summary.tokenUsage : 0,
-      }));
+    return normalizeSessionSummaries(JSON.parse(raw));
   } catch {
     return [];
   }
@@ -69,8 +71,9 @@ export function getSessionSummariesBackup(): SessionSummary[] {
 export function restoreSessionSummariesBackup(summaries: SessionSummary[]): void {
   if (!Array.isArray(summaries)) return;
   try {
-    localStorage.setItem(SESSION_SUMMARY_KEY, JSON.stringify(summaries.slice(0, MAX_SESSION_SUMMARIES)));
-    logInfo(`R123: 从备份恢复 ${summaries.length} 条会话摘要`);
+    const normalized = normalizeSessionSummaries(summaries);
+    localStorage.setItem(SESSION_SUMMARY_KEY, JSON.stringify(normalized));
+    logInfo(`R123: 从备份恢复 ${normalized.length} 条会话摘要`);
   } catch (err) {
     logWarn(`R123: 恢复会话摘要失败: ${(err as Error).message}`);
   }
@@ -102,9 +105,9 @@ export function formatSessionSummariesForContext(summaries: SessionSummary[]): s
   const lines = ['[历史会话参考]', ''];
   for (const s of summaries.slice(0, 3)) {
     const date = new Date(s.createdAt).toLocaleDateString();
-    lines.push(
-      `- ${date}: 目标="${s.goal.slice(0, 60)}..." | 工具=[${s.toolsUsed.join(', ')}] | 结果=${s.summary.slice(0, 100)}...`,
-    );
+    const goal = s.goal.length > 60 ? s.goal.slice(0, 60) + '...' : s.goal;
+    const result = s.summary.length > 100 ? s.summary.slice(0, 100) + '...' : s.summary;
+    lines.push(`- ${date}: 目标="${goal}" | 工具=[${s.toolsUsed.join(', ')}] | 结果=${result}`);
   }
   return lines.join('\n');
 }

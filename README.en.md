@@ -150,6 +150,8 @@
 > **0.18.49** improves persistence and scheduling: file contents/API content persist with messages, delete/clear/import reset message tracking, mutating git owns its batch, memory access stats only count returned results, and error-pattern LRU refreshes on hits. Upgrades in place from 0.18.48.
 >
 > **0.18.50** hardens context statistics and compression: hashing uses full content, message merging preserves images/thinking/tool_name, invalid numCtx is guarded, empty system messages are omitted, and token trends reset per run. Upgrades in place from 0.18.49.
+>
+> **0.18.51** hardens core runtime paths: invalid num_ctx falls back to default, metrics strictly check runId, trace fallback rebuilds non-array storage, MEMORY.md rejects duplicate IDs and avoids ID collisions, and session-summary restore normalizes entries. Upgrades in place from 0.18.50.
 
 ## Screenshots
 
@@ -173,11 +175,11 @@ Get the latest packages from [Releases](https://github.com/ThzxxArt/metona-ollam
 
 | Platform | Artifact | Notes |
 |---|---|---|
-| Windows x64 | `Metona.Ollama.Setup.v0.18.50.exe` | NSIS; unsigned, SmartScreen may warn |
-| Linux x64 | `Metona.Ollama.v0.18.50-x86_64.AppImage` | Portable; `chmod +x` then run |
-| Linux x64 | `metona-ollama_0.18.50_amd64.deb` | Debian / Ubuntu |
-| macOS x64 | `Metona.Ollama.v0.18.50-mac-x64.zip` | Unsigned, not notarized |
-| macOS arm64 | `Metona.Ollama.v0.18.50-mac-arm64.zip` | Apple Silicon |
+| Windows x64 | `Metona.Ollama.Setup.v0.18.51.exe` | NSIS; unsigned, SmartScreen may warn |
+| Linux x64 | `Metona.Ollama.v0.18.51-x86_64.AppImage` | Portable; `chmod +x` then run |
+| Linux x64 | `metona-ollama_0.18.51_amd64.deb` | Debian / Ubuntu |
+| macOS x64 | `Metona.Ollama.v0.18.51-mac-x64.zip` | Unsigned, not notarized |
+| macOS arm64 | `Metona.Ollama.v0.18.51-mac-arm64.zip` | Apple Silicon |
 
 Each release includes `SHA256SUMS.txt`. On macOS, if Gatekeeper blocks the app:
 
@@ -341,8 +343,8 @@ Stack: Electron 45 · TypeScript 6.0 · Vite 8 · Vitest 5 · `node:sqlite` · z
 ## Release
 
 ```bash
-git tag v0.18.50
-git push origin v0.18.50
+git tag v0.18.51
+git push origin v0.18.51
 ```
 
 GitHub Actions builds Windows / Linux / macOS artifacts, writes `SHA256SUMS.txt`, and creates the release.

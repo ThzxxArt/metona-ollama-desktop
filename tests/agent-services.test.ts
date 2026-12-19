@@ -425,6 +425,17 @@ describe('agent/trace', () => {
     expect(backup[0]).toMatchObject({ sessionId: 's1', stepIndex: 1 });
   });
 
+  it('降级存储遇到非数组 localStorage 时重建数组', async () => {
+    (window as unknown as { metonaDesktop?: unknown }).metonaDesktop = undefined;
+    localStorage.setItem('_metona_trace_fallback', '{}');
+    expect(getTraceFallbackBackup()).toEqual([]);
+    await saveTrace({ sessionId: 's2', createdAt: 2 });
+    await flushAllTraces();
+    const backup = getTraceFallbackBackup();
+    expect(backup).toHaveLength(1);
+    expect(backup[0]).toMatchObject({ sessionId: 's2' });
+  });
+
   it('有桌面桥时批量写入数据库', async () => {
     const saveTracesBatch = vi.fn(async () => ({ success: true }));
     (window as unknown as { metonaDesktop: unknown }).metonaDesktop = { db: { saveTracesBatch } };
@@ -539,6 +550,15 @@ describe('agent-metrics', () => {
     recordToolCall('read_file', 'success');
     expect(endSessionMetrics()).toBeNull();
     expect(getMetricsHistory()).toEqual([]);
+  });
+
+  it('无 runId 的活动指标忽略带 runId 的记录与结束', () => {
+    startSessionMetrics('s1', 'm');
+    recordToolCall('read_file', 'success', 1, 'run-x');
+    expect(endSessionMetrics('run-x')).toBeNull();
+    const metrics = endSessionMetrics();
+    expect(metrics).not.toBeNull();
+    expect(metrics!.toolCalls).toHaveLength(0);
   });
 
   it('内存度量历史与持久化一样限制 100 条', () => {

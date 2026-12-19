@@ -221,6 +221,7 @@ export function validateMemoryMd(content: string): { valid: boolean; error?: str
 
   const lines = content.split('\n');
   const firstLine = lines[0]?.trim();
+  const seenIds = new Set<string>();
 
   if (firstLine !== '# METONA MEMORY') {
     return { valid: false, error: `文件必须以 "# METONA MEMORY" 开头，当前: "${firstLine?.slice(0, 50) || '(空)'}"`, line: 1 };
@@ -251,6 +252,10 @@ export function validateMemoryMd(content: string): { valid: boolean; error?: str
     if (!/^mem_\d{8}_\d{3}$/.test(id)) {
       return { valid: false, error: `第 ${i + 1} 行: 无效的 ID 格式 "${id}"，必须为 mem_YYYYMMDD_NNN`, line: i + 1 };
     }
+    if (seenIds.has(id)) {
+      return { valid: false, error: `第 ${i + 1} 行: 重复的 ID "${id}"`, line: i + 1 };
+    }
+    seenIds.add(id);
 
     // 验证 importance
     const importance = parseInt(headerMatch[3], 10);
@@ -589,8 +594,14 @@ function generateMemoryId(existingIds?: Set<string>): string {
       return id;
     }
   }
-  // 极端情况：使用毫秒后缀
-  return `mem_${dateStr}_${String(now.getTime() % 1000).padStart(3, '0')}`;
+  // 极端情况：顺序扫描 000-999，确保不会与已有 ID 冲突。
+  for (let n = 0; n < 1000; n++) {
+    const id = `mem_${dateStr}_${String(n).padStart(3, '0')}`;
+    if (!existingIds || !existingIds.has(id)) {
+      return id;
+    }
+  }
+  throw new Error('当日记忆 ID 已用尽，请先清理旧记忆');
 }
 
 /** 加载全部条目（带缓存：读文件+解析一次，后续访问走内存） */

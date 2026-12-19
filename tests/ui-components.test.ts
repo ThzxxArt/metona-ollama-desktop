@@ -588,6 +588,10 @@ describe('model-bar', () => {
     expect(getEffectiveNumCtx()).toBe(65536);
     state.set(KEYS.NUM_CTX, 1024);
     expect(getEffectiveNumCtx()).toBe(1024);
+    state.set(KEYS.NUM_CTX, 0);
+    expect(getEffectiveNumCtx()).toBe(131072);
+    state.set(KEYS.NUM_CTX, Number.NaN);
+    expect(getEffectiveNumCtx()).toBe(131072);
   });
 
   it('快速切换模型时旧能力响应不覆盖新选择', async () => {
