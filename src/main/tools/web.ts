@@ -52,6 +52,7 @@ export function getHTTPTimeout(): number {
 interface CacheEntry {
   results: Array<{ title: string; url: string; snippet: string; engine: string; reachable?: boolean }>;
   time: number;
+  engineStats?: Record<string, string>;
 }
 const _searchCache = new Map<string, CacheEntry>();
 const CACHE_MAX = 200;
@@ -378,8 +379,8 @@ export async function handleWebFetch(params: {
       const blocked = isHTML && isBlockedPage(text);
 
       if (isHTML) {
-        // 支持 extract_mode 参数 — 'markdown' 保留结构，'text' 纯文本
-        const extractMode = params.extract_mode || 'text';
+        // 支持 extract_mode 参数 — 'markdown' 保留结构，'text' 纯文本（大小写不敏感）
+        const extractMode = String(params.extract_mode || 'text').toLowerCase();
         text = extractMode === 'markdown' ? htmlToMarkdown(text) : htmlToText(text);
       }
 
@@ -526,15 +527,24 @@ async function handleWebSearchSearxng(
     };
   }
   const engines = normalizeEngineList(getSetting<string>('searxng_engines', ''));
-  const language = getSetting<string>('searxng_language', 'zh-CN');
+  const language = String(getSetting<string>('searxng_language', '') || '').trim();
   const safesearch = getSetting<number>('searxng_safesearch', 1);
   const cfgTimeRange = String(getSetting<string>('searxng_time_range', '') || '').trim();
   const effectiveTimeRange = String(timeRange || cfgTimeRange || '').trim();
   const cfgMaxResults = Number(getSetting<number>('searxng_max_results', 0)) || 0;
   const effectiveMax = Math.max(1, Math.min(cfgMaxResults > 0 ? cfgMaxResults : maxResults, 100));
 
-  const format = getSetting<string>('searxng_format', 'json');
+  const format = String(getSetting<string>('searxng_format', 'json') || 'json').toLowerCase();
   const isHtml = format === 'html';
+  const searxngCacheKey = `searxng:${JSON.stringify({
+    baseUrl,
+    query,
+    effectiveMax,
+    effectiveTimeRange,
+    engines,
+    language,
+    safesearch,
+  })}`;
 
   const authType = String(getSetting<string>('searxng_auth_type', 'bearer') || 'bearer')
     .trim()
@@ -592,6 +602,17 @@ async function handleWebSearchSearxng(
   };
 
   try {
+    // ── JSON 模式结果缓存（5 分钟 LRU，与内置引擎缓存一致）──
+    if (!isHtml) {
+      const cached = cacheGet(searxngCacheKey);
+      if (cached) {
+        sendLog('success', `🔍 SearXNG 缓存命中`, `"${query}" → ${cached.results.length} 条`);
+        const cachedResult = buildSearchResponse(cached.results, effectiveMax, true, cached.engineStats, query);
+        cachedResult._mode = 'searxng';
+        return cachedResult;
+      }
+    }
+
     // ── HTML 模式：单页返回原始网页文本，让 AI 自行分析（不分页）──
     if (isHtml) {
       const apiUrl = buildPageUrl(1);
@@ -793,20 +814,16 @@ async function handleWebSearchSearxng(
       `${finalResults.length} 条结果 (${pagesFetched}页), 引擎: ${[...allEngineNames].join(', ')}`,
     );
 
-    const result = buildSearchResponse(
-      finalResults.map((r) => ({
-        title: r.title,
-        url: r.url,
-        snippet: r.content,
-        engine: `searxng:${r.engine}`,
-        weight: 80,
-        reachable: true,
-      })),
-      effectiveMax,
-      false,
-      engineStats,
-      query,
-    );
+    const mappedResults = finalResults.map((r) => ({
+      title: r.title,
+      url: r.url,
+      snippet: r.content,
+      engine: `searxng:${r.engine}`,
+      weight: 80,
+      reachable: true,
+    }));
+    cacheSet(searxngCacheKey, { results: mappedResults, time: Date.now(), engineStats });
+    const result = buildSearchResponse(mappedResults, effectiveMax, false, engineStats, query);
     result._mode = 'searxng';
     return result;
   } catch (err) {

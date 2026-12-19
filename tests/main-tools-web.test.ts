@@ -237,10 +237,10 @@ describe('web_fetch HTTP 内容处理', () => {
     expect(r.truncated).toBe(false);
   });
 
-  it('extract_mode=markdown 保留结构化格式', async () => {
+  it('extract_mode=markdown 保留结构化格式（大小写不敏感）', async () => {
     const html = `<html><body><h1>大标题</h1><a href="https://example.com/x">链接</a><p>${'y'.repeat(300)}</p></body></html>`;
     fetchMock.mockResolvedValueOnce(makeResponse(html));
-    const r = await handleWebFetch({ url: 'https://example.com/md', extract_mode: 'markdown' });
+    const r = await handleWebFetch({ url: 'https://example.com/md', extract_mode: 'Markdown' });
     expect(r.success).toBe(true);
     expect(String(r.content)).toContain('# 大标题');
     expect(String(r.content)).toContain('[链接](https://example.com/x)');
@@ -872,6 +872,42 @@ describe('web_search SearXNG 深度边界', () => {
     expect(searchUrl.searchParams.get('q')).toBe('rust');
     expect(searchUrl.searchParams.get('engines')).toBe('google,bing');
     expect(searchUrl.searchParams.get('format')).toBe('json');
+  });
+
+  it('未配置 language 时默认自动检测（不发送 language 参数）', async () => {
+    mockSearxngJson({
+      results: [{ title: 'auto', url: 'https://auto.test/1', content: 'ok', engine: 'bing' }],
+    });
+    const r = await handleWebSearch({ query: 'auto-lang', enhance_snippets: false });
+    expect(r.success).toBe(true);
+    const searchUrl = new URL(String(fetchMock.mock.calls[0][0]));
+    expect(searchUrl.searchParams.has('language')).toBe(false);
+  });
+
+  it('相同查询与配置 5 分钟内命中 SearXNG 结果缓存，配置变化后缓存键不同', async () => {
+    h.settings.set('searxng_engines', 'bing');
+    h.settings.set('searxng_language', 'zh-CN');
+    mockSearxngJson({
+      results: [{ title: 'cached', url: 'https://cache.test/1', content: 'ok', engine: 'bing' }],
+      unresponsive_engines: [['brave', 'HTTP error']],
+    });
+    const first = await handleWebSearch({ query: 'cache-searxng', max_results: 1, enhance_snippets: false });
+    expect(first.success).toBe(true);
+    expect(first.from_cache).toBe(false);
+    const second = await handleWebSearch({ query: 'cache-searxng', max_results: 1, enhance_snippets: false });
+    expect(second.success).toBe(true);
+    expect(second.from_cache).toBe(true);
+    expect(String(second.formatted)).toContain('[缓存]');
+    expect(String(second.formatted)).toContain('brave');
+    const searchCalls = fetchMock.mock.calls.filter((c) => String(c[0]).includes('searx.example/search'));
+    expect(searchCalls).toHaveLength(1);
+
+    h.settings.set('searxng_engines', 'google');
+    const changed = await handleWebSearch({ query: 'cache-searxng', max_results: 1, enhance_snippets: false });
+    expect(changed.success).toBe(true);
+    expect(changed.from_cache).toBe(false);
+    const callsAfterConfigChange = fetchMock.mock.calls.filter((c) => String(c[0]).includes('searx.example/search'));
+    expect(callsAfterConfigChange).toHaveLength(2);
   });
 
   it('非法地址协议返回明确错误', async () => {

@@ -242,6 +242,8 @@ export function initSearxngModal(): void {
       }
     }
     updateEnabledUI(searxngConfig.enabled);
+    const { showToast } = await import('./toast.js');
+    showToast('SearXNG 配置已保存', 'success', 1500);
   });
 
   document.querySelector('#btnClearSearxngKey')?.addEventListener('click', async () => {

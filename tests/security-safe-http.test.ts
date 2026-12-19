@@ -197,6 +197,11 @@ describe('safe-http — 实际请求（本地回环仅测试用 allowPrivateHost
         if (req.url === '/slow') {
           return;
         }
+        if (req.url === '/slow-body') {
+          res.writeHead(200, { 'content-type': 'text/plain' });
+          res.write('partial');
+          return;
+        }
         if (req.url === '/chunked') {
           res.writeHead(200, { 'content-type': 'text/plain' });
           res.write('hello ');
@@ -313,7 +318,7 @@ describe('safe-http — 实际请求（本地回环仅测试用 allowPrivateHost
     ).rejects.toThrow('重定向次数过多');
   });
 
-  it('超时与中止都会立即 reject', async () => {
+  it('超时与中止都会立即 reject（含响应头后正文卡住与正文读取期间中止）', async () => {
     await expect(
       safeRequest(`${base}/slow`, { maxBytes: 100, timeoutMs: 30, allowPrivateHosts: true }),
     ).rejects.toThrow('请求超时');
@@ -326,6 +331,19 @@ describe('safe-http — 实际请求（本地回环仅测试用 allowPrivateHost
     });
     setTimeout(() => controller.abort(), 20);
     await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+
+    await expect(
+      safeRequest(`${base}/slow-body`, { maxBytes: 100, timeoutMs: 30, allowPrivateHosts: true }),
+    ).rejects.toThrow('请求超时');
+
+    const bodyController = new AbortController();
+    const bodyPending = safeRequest(`${base}/slow-body`, {
+      maxBytes: 100,
+      signal: bodyController.signal,
+      allowPrivateHosts: true,
+    });
+    setTimeout(() => bodyController.abort(), 20);
+    await expect(bodyPending).rejects.toMatchObject({ name: 'AbortError' });
   });
 
   it('POST body 与 headers 透传', async () => {

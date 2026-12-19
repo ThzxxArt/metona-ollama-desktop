@@ -1523,6 +1523,7 @@ describe('searxng-modal', () => {
     const batch = hoisted.saveSettingsBatch.mock.calls.at(-1)![0] as Array<{ key: string; value: unknown }>;
     expect(batch).toContainEqual({ key: 'searxng_url', value: 'HTTPS://S.example.com' });
     expect(hoisted.toast).toHaveBeenCalledWith('SearXNG Key 未持久化: 系统安全存储不可用', 'warning', 4000);
+    expect(hoisted.toast).toHaveBeenCalledWith('SearXNG 配置已保存', 'success', 1500);
   });
 
   it('未启用/零值配置同步为空表单并支持重复初始化', async () => {

@@ -140,8 +140,14 @@ export function htmlToMarkdown(html: string): string {
   text = text.replace(/<h5[^>]*>([\s\S]*?)<\/h5>/gi, '\n##### $1\n');
   text = text.replace(/<h6[^>]*>([\s\S]*?)<\/h6>/gi, '\n###### $1\n');
 
-  // 代码块
-  text = text.replace(/<pre[^>]*>([\s\S]*?)<\/pre>/gi, '\n```\n$1\n```\n');
+  // 代码块：先提取 <pre> 内容为占位符，避免内部 <code> 被再次包一层反引号或被空白归一化破坏缩进
+  const preBlocks: string[] = [];
+  text = text.replace(/<pre[^>]*>([\s\S]*?)<\/pre>/gi, (_match, inner: string) => {
+    const cleaned = decodeHTMLEntities(String(inner).replace(/<[^>]+>/g, ''));
+    const token = `\u0000PRE_BLOCK_${preBlocks.length}\u0000`;
+    preBlocks.push(cleaned);
+    return `\n${token}\n`;
+  });
   text = text.replace(/<code[^>]*>([\s\S]*?)<\/code>/gi, '`$1`');
 
   // 链接和图片
@@ -180,6 +186,11 @@ export function htmlToMarkdown(html: string): string {
     .split('\n')
     .map((l) => l.trim())
     .join('\n');
+  // 还原代码块占位符（保留原始缩进与换行）
+  text = text.replace(/\u0000PRE_BLOCK_(\d+)\u0000/g, (_match, idx: string) => {
+    const content = preBlocks[Number(idx)] ?? '';
+    return `\n\`\`\`\n${content.replace(/^\n+|\n+$/g, '')}\n\`\`\`\n`;
+  });
   return text.trim();
 }
 
@@ -227,11 +238,19 @@ export function computeRelevance(query: string, title: string, snippet: string):
       }
     }
   }
-  // 去重
+  // 去重；单字中文查询或无相邻中文时退化为单字匹配，仍可参与相关性过滤
+  if (cjkTokens.length === 0) {
+    for (const ch of q) {
+      if (/[\u4e00-\u9fff]/.test(ch)) {
+        cjkTokens.push(ch);
+        break;
+      }
+    }
+  }
   const uniqueCJK = [...new Set(cjkTokens)];
 
-  // 2) 提取英文单词（≥2 个字符）
-  const enWords = q.match(/[a-z]{2,}/g) || [];
+  // 2) 提取英文/数字词（≥2 个字符）
+  const enWords = q.match(/[a-z0-9]{2,}/g) || [];
 
   // 3) 标题匹配计分
   for (const token of uniqueCJK) {

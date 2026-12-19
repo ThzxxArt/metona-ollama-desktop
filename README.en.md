@@ -43,7 +43,7 @@
 - **Configurable max output tokens**: default 4096, range 256–131072; mapped to Ollama `num_predict`, OpenAI-compatible `max_tokens` (falling back to `max_completion_tokens` only when the server explicitly requires it), and Anthropic-compatible `max_tokens`.
 - **Remote model unloading**: self-hosted remote unloads on new session/exit by default; Ollama Cloud is skipped; manual unload is available.
 - **Ollama 0.40 features**: `done_reason` truncation notice, cached-token metrics, cloud badges, Think levels, structured outputs.
-- **Web search & fetching**: SearXNG JSON / HTML modes (Bearer token / Basic `user:password`) plus four built-in engines; `web_fetch` with charset/GBK decoding, Markdown extraction and browser fallback; safe-http end-to-end with manual redirects, DNS pinning, cross-origin auth stripping and hardened IPv6 SSRF checks.
+- **Web search & fetching**: SearXNG JSON / HTML modes (Bearer token / Basic `user:password`, 5-minute local JSON result cache) plus four built-in engines; `web_fetch` with charset/GBK decoding, Markdown extraction and browser fallback; safe-http end-to-end with manual redirects, DNS pinning, cross-origin auth stripping and hardened IPv6 SSRF checks.
 - **Memory System 2.0**: CJK bigram + keyword/IDF + tags/fuzzy + embedding cosine hybrid retrieval with per-entry embedding invalidation and up to 4 concurrent missing-vector generations; token-budgeted context injection; idempotent TTL decay with pinning; session-fingerprinted auto-extraction; a management panel with search/filter/sort/edit/pin/tag-aware add; shared format validation and atomic main-process writes.
 - **`.metona` v3 backups**: optional password with PBKDF2 + AES-256-GCM. v1/v2 backups are rejected.
 - **Read aloud**: Web Speech API, with an Ollama speech adapter reserved.
@@ -161,6 +161,8 @@
 > **0.19.2** optimizes and hardens Memory System 2.0: embedding caches are now invalidated per entry (adding entries or non-content updates keep vectors; content edits, removals and TTL evictions delete only affected IDs) and missing vectors generate with up to 4 concurrent `/api/embed` calls. Workspace switches and backup restores clear the global embedding cache to prevent stale vectors across workspaces or reused IDs. Rules/preferences pinned entries beyond the top-10 auto-injection are keyword-searchable, tags are security-scanned and consistently fall back to `untagged`, the memory panel add dialog accepts tags, memory-tool search limit is clamped to 1-50, and a batch `db:deleteMemoryEmbeddings` IPC is available. Upgrades in place from 0.19.1.
 >
 > **0.19.3** deeply hardens web search and fetching: SearXNG Basic/Bearer auth normalization, `/search` suffix and engine-list cleanup, auth-failure hints, result entity/Unicode cleanup, unsafe URL filtering, host/path-case-aware URL dedup, unresponsive-engine diagnostics, malformed payload tolerance and sparse pagination; `web_fetch` and built-in engines now all use safe-http (full-body timeout, 4 MB limit, charset decoding) with case-insensitive Content-Type, HTML sniffing and BOM stripping; safe-http strips Authorization/Cookie on cross-origin redirects and hardens IPv6/IPv4-mapped/NAT64 SSRF checks; HTML numeric entities decode full Unicode code points; the SearXNG save dialog normalizes URLs and warns when a key was not persisted. Upgrades in place from 0.19.2.
+>
+> **0.19.4** optimizes web search and fetching: SearXNG JSON results get a 5-minute LRU cache keyed by instance/query/engines/language/safesearch/time range/max results (cache hits keep engine stats); the default language is now truly auto-detect instead of implicitly `zh-CN`; Markdown extraction uses placeholders for `pre/code` blocks to avoid double backticks and preserve indentation; `computeRelevance` supports single-CJK-character and numeric tokens; `extract_mode` is case-insensitive; successful SearXNG saves show a toast; safe-http regressions cover body stalls after headers and aborts during body reads. Upgrades in place from 0.19.3.
 
 ## Screenshots
 
@@ -184,11 +186,11 @@ Get the latest packages from [Releases](https://github.com/ThzxxArt/metona-ollam
 
 | Platform | Artifact | Notes |
 |---|---|---|
-| Windows x64 | `Metona.Ollama.Setup.v0.19.3.exe` | NSIS; unsigned, SmartScreen may warn |
-| Linux x64 | `Metona.Ollama.v0.19.3-x86_64.AppImage` | Portable; `chmod +x` then run |
-| Linux x64 | `metona-ollama_0.19.3_amd64.deb` | Debian / Ubuntu |
-| macOS x64 | `Metona.Ollama.v0.19.3-mac-x64.zip` | Unsigned, not notarized |
-| macOS arm64 | `Metona.Ollama.v0.19.3-mac-arm64.zip` | Apple Silicon |
+| Windows x64 | `Metona.Ollama.Setup.v0.19.4.exe` | NSIS; unsigned, SmartScreen may warn |
+| Linux x64 | `Metona.Ollama.v0.19.4-x86_64.AppImage` | Portable; `chmod +x` then run |
+| Linux x64 | `metona-ollama_0.19.4_amd64.deb` | Debian / Ubuntu |
+| macOS x64 | `Metona.Ollama.v0.19.4-mac-x64.zip` | Unsigned, not notarized |
+| macOS arm64 | `Metona.Ollama.v0.19.4-mac-arm64.zip` | Apple Silicon |
 
 Each release includes `SHA256SUMS.txt`. On macOS, if Gatekeeper blocks the app:
 
@@ -352,8 +354,8 @@ Stack: Electron 45 · TypeScript 6.0 · Vite 8 · Vitest 5 · `node:sqlite` · z
 ## Release
 
 ```bash
-git tag v0.19.3
-git push origin v0.19.3
+git tag v0.19.4
+git push origin v0.19.4
 ```
 
 GitHub Actions builds Windows / Linux / macOS artifacts, writes `SHA256SUMS.txt`, and creates the release.

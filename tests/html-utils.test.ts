@@ -72,10 +72,12 @@ describe('htmlToMarkdown', () => {
     expect(md).toContain('[example](https://example.com)');
   });
 
-  it('代码块转为围栏代码', () => {
-    const md = htmlToMarkdown('<pre><code>const x = 1;</code></pre>');
+  it('代码块转为围栏代码且不重复包裹反引号、保留缩进', () => {
+    const md = htmlToMarkdown('<pre><code>const x = 1;\n  return x;</code></pre>');
     expect(md).toContain('```');
-    expect(md).toContain('const x = 1;');
+    expect(md).toContain('const x = 1;\n  return x;');
+    expect(md).not.toContain('```\n`const');
+    expect(md).not.toContain('`\n```');
   });
 
   it('列表项转为 - 列表', () => {
@@ -140,5 +142,10 @@ describe('computeRelevance', () => {
   it('得分上限 100', () => {
     const score = computeRelevance('rust language guide', 'rust language guide', 'rust language guide');
     expect(score).toBeLessThanOrEqual(100);
+  });
+
+  it('单字中文与数字词也能计算相关性', () => {
+    expect(computeRelevance('猫', '猫的百科', '')).toBeGreaterThan(0);
+    expect(computeRelevance('3D', '3D 打印指南', '')).toBeGreaterThan(0);
   });
 });

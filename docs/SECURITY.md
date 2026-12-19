@@ -1,4 +1,4 @@
-# 安全模型（0.19.3）
+# 安全模型（0.19.4）
 
 ## 1. 威胁边界
 
@@ -66,6 +66,7 @@ frame-ancestors 'none';
 - 危险命令：`rm -rf`、`mkfs`、`dd`、反弹 shell 等拦截。
 - SSRF：`web_fetch`、`download_file`、内置搜索引擎、SearXNG 与 `browser open` 统一经安全传输/校验层；每一跳重定向重新校验 URL 与 DNS 并 pin 公网 IP；IPv4-mapped / IPv4-compatible / NAT64 / ULA / link-local / multicast / zone-id / 文档保留段 IPv6 与字面量/解析后私网 IPv4 均拒绝；浏览器子请求与最终地址同样校验。`safe-http` 跨域重定向剥离 Authorization / Cookie / Proxy-Authorization，避免 SearXNG 认证头泄漏到第三方站点。
 - 网页抓取：`web_fetch` 仅接受 http/https，拒绝内嵌账号密码与私网目标；支持 charset（GBK/GB18030/Big5 等）与 UTF-8 BOM 清理，响应体 10MB 上限；内置搜索引擎响应 4MB 上限；SearXNG 结果只保留 http/https 且无内嵌凭据的 URL，过滤脚本/相对/危险协议链接。
+- 搜索缓存：SearXNG JSON 结果缓存仅存于主进程内存（最多 200 条、TTL 5 分钟），key 含实例地址/查询/引擎/语言/安全搜索/时间范围/结果数，不落盘、不包含认证信息；配置或查询变化不会命中旧缓存。
 - 子代理权限只降不升：AI 请求的权限不能超过设置上限。
 - 记忆文件：MEMORY.md 仅限专用 IPC / `memory` 工具访问；写入前渲染层对正文与标签都做 prompt injection / 敏感信息 / 不可见字符扫描，主进程使用共享格式校验（重复 ID、畸形标题、条目外杂散内容、越界字段/长度/条目数）并原子替换；序列化清洗标签分隔符/控制字符；注入上下文时统一包裹为参考数据并转义伪造工具结果边界（大小写变体统一转义）；备份路径同毫秒追加序号不覆盖旧副本；工作空间切换/备份恢复清空全局 embedding 缓存，防止旧向量与恢复后条目 ID 误匹配。
 
