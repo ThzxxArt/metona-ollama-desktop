@@ -686,6 +686,24 @@ describe('web_search SearXNG', () => {
     expect(String(r.error)).toContain('HTTP 500');
   });
 
+  it('HTML 模式按 charset 解码非 UTF-8 页面', async () => {
+    h.settings.set('searxng_format', 'html');
+    const gbk = Buffer.concat([
+      Buffer.from('<html><body><h1>'),
+      Buffer.from([0xc4, 0xe3, 0xba, 0xc3]),
+      Buffer.from('</h1></body></html>'),
+    ]);
+    fetchMock.mockResolvedValueOnce(
+      makeResponse('', {
+        contentType: 'text/html; charset=gbk',
+        arrayBuffer: gbk.buffer.slice(gbk.byteOffset, gbk.byteOffset + gbk.byteLength),
+      }),
+    );
+    const r = await handleWebSearch({ query: 'gbk-html' });
+    expect(r.success).toBe(true);
+    expect(String(r.content)).toContain('你好');
+  });
+
   it('携带认证头与搜索参数', async () => {
     h.settings.set('searxng_auth_key', 'secret');
     h.settings.set('searxng_auth_type', 'basic');
@@ -798,6 +816,156 @@ describe('web_search SearXNG', () => {
     const r = await handleWebSearch({ query: '随机', enhance_snippets: false, fetch_top: 3 });
     expect(r.success).toBe(true);
     expect(r._fetched_count).toBe(3);
+  });
+});
+
+describe('web_search SearXNG 深度边界', () => {
+  beforeEach(() => {
+    h.settings.set('searxng_enabled', true);
+    h.settings.set('searxng_url', 'https://searx.example/');
+    h.settings.set('searxng_format', 'json');
+    h.settings.set('fetch_count', 3);
+  });
+
+  function mockSearxngJson(payload: unknown, resultPages?: Array<unknown | Response>) {
+    let searchPage = 0;
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.includes('searx.example/search')) {
+        const page = searchPage++;
+        if (resultPages && page < resultPages.length) {
+          const next = resultPages[page];
+          return next instanceof Object && 'headers' in (next as object) ? (next as Response) : makeJsonResponse(next);
+        }
+        return makeJsonResponse(payload);
+      }
+      return makeResponse('detail page content '.repeat(20), { contentType: 'text/plain' });
+    });
+  }
+
+  it('Basic 认证支持 账号:密码、大小写 authType 与 trim，且日志不泄漏密钥', async () => {
+    h.secretKey = ' searxng:Aa1111111@ ';
+    h.settings.set('searxng_auth_type', ' BASIC ');
+    mockSearxngJson({
+      results: [{ title: 'auth ok', url: 'https://auth.test/1', content: 'x', engine: 'bing' }],
+    });
+    const r = await handleWebSearch({ query: 'auth', enhance_snippets: false });
+    expect(r.success).toBe(true);
+    const init = fetchMock.mock.calls[0][1] as { headers: Record<string, string> };
+    expect(init.headers.Authorization).toBe('Basic ' + Buffer.from('searxng:Aa1111111@').toString('base64'));
+    const logged = JSON.stringify(h.sendLog.mock.calls);
+    expect(logged).not.toContain('Aa1111111@');
+    expect(logged).not.toContain('c2VhcnhuZzpBYTExMTExMTFA');
+  });
+
+  it('规范化 /search 后缀、engine 列表空白与查询首尾空白，并钳制非法 max_results', async () => {
+    h.settings.set('searxng_url', ' https://searx.example/search/ ');
+    h.settings.set('searxng_engines', ' google , bing ,, ');
+    h.settings.set('searxng_language', 'en');
+    mockSearxngJson({
+      results: [{ title: 'trim', url: 'https://trim.test/1', content: 'ok', engine: 'bing' }],
+    });
+    const r = await handleWebSearch({ query: '  rust  ', max_results: -5, enhance_snippets: false });
+    expect(r.success).toBe(true);
+    expect(r.query).toBe('rust');
+    const searchUrl = new URL(String(fetchMock.mock.calls[0][0]));
+    expect(searchUrl.pathname).toBe('/search');
+    expect(searchUrl.searchParams.get('q')).toBe('rust');
+    expect(searchUrl.searchParams.get('engines')).toBe('google,bing');
+    expect(searchUrl.searchParams.get('format')).toBe('json');
+  });
+
+  it('非法地址协议返回明确错误', async () => {
+    h.settings.set('searxng_url', 'ftp://bad.example');
+    const r = await handleWebSearch({ query: 'bad-url' });
+    expect(r.success).toBe(false);
+    expect(String(r.error)).toContain('SearXNG API 地址格式不正确');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each([401, 403])('HTTP %s 返回认证失败提示', async (status) => {
+    fetchMock.mockResolvedValueOnce(makeJsonResponse({}, status));
+    const r = await handleWebSearch({ query: `auth-${status}` });
+    expect(r.success).toBe(false);
+    expect(String(r.error)).toContain(`HTTP ${status}`);
+    expect(String(r.error)).toContain('认证失败');
+  });
+
+  it('清洗标签/实体/Unicode，过滤危险 URL，按规范化 URL 去重但保留路径大小写', async () => {
+    mockSearxngJson({
+      results: [
+        {
+          title: '<b>A &amp; B</b>',
+          url: 'https://Example.COM/Path/#frag',
+          content: '  hello&nbsp;<i>world</i>  &#x1F600; ',
+          engine: 'google',
+        },
+        { title: '重复', url: 'https://example.com/Path', content: 'dup', engine: 'bing' },
+        { title: '大小写路径', url: 'https://example.com/path', content: 'case', engine: 'bing' },
+        { title: '脚本链接', url: 'javascript:alert(1)', content: 'bad', engine: 'google' },
+        { title: '凭据链接', url: 'https://user:pass@example.com/x', content: 'bad', engine: 'google' },
+        { title: '相对链接', url: '/relative', content: 'bad', engine: 'google' },
+        null,
+        'bad-entry',
+        { title: '无引擎', url: 'https://noengine.test/1', content: 'content only' },
+      ],
+      unresponsive_engines: 'not-an-array',
+    });
+    const r = await handleWebSearch({ query: 'clean', enhance_snippets: false, max_results: 10 });
+    expect(r.success).toBe(true);
+    const results = r.results as Array<{ title: string; snippet: string; engine: string; url: string }>;
+    expect(results).toHaveLength(3);
+    expect(results[0]).toMatchObject({
+      title: 'A & B',
+      snippet: 'hello world 😀',
+      engine: 'searxng:google',
+      url: 'https://Example.COM/Path/#frag',
+    });
+    expect(results.some((r) => r.url === 'https://example.com/Path')).toBe(false);
+    expect(results.some((r) => r.url === 'https://example.com/path')).toBe(true);
+    expect(results.some((r) => r.engine === 'searxng:searxng')).toBe(true);
+  });
+
+  it('结构异常返回明确错误，非数组 unresponsive_engines 不拖垮有效结果', async () => {
+    fetchMock.mockResolvedValueOnce(makeJsonResponse({ results: { bad: true } }));
+    const badResults = await handleWebSearch({ query: 'bad-results' });
+    expect(badResults.success).toBe(false);
+    expect(String(badResults.error)).toContain('results 不是数组');
+
+    fetchMock.mockResolvedValueOnce(makeJsonResponse([{ title: 'x' }]));
+    const badTop = await handleWebSearch({ query: 'bad-top' });
+    expect(badTop.success).toBe(false);
+    expect(String(badTop.error)).toContain('顶层不是对象');
+  });
+
+  it('空结果时附带不可用引擎原因', async () => {
+    mockSearxngJson({
+      results: [],
+      unresponsive_engines: [
+        ['brave', 'HTTP error'],
+        ['google', 'access denied'],
+      ],
+    });
+    const r = await handleWebSearch({ query: 'empty-detail' });
+    expect(r.success).toBe(false);
+    expect(String(r.error)).toContain('不可用引擎');
+    expect(String(r.error)).toContain('brave: HTTP error');
+    expect(String(r.error)).toContain('google: access denied');
+  });
+
+  it('稀疏分页（单页少于 5 条）仍继续翻页直到无新结果', async () => {
+    const mk = (i: number) => ({
+      title: `R${i}`,
+      url: `https://sparse.test/${i}`,
+      content: `s${i}`,
+      engine: 'google',
+    });
+    mockSearxngJson(null, [{ results: [mk(1), mk(2)] }, { results: [mk(3), mk(4)] }, { results: [] }]);
+    const r = await handleWebSearch({ query: 'sparse', enhance_snippets: false, max_results: 10 });
+    expect(r.success).toBe(true);
+    expect(r.total).toBe(4);
+    const searchCalls = fetchMock.mock.calls.filter((c) => String(c[0]).includes('searx.example/search'));
+    expect(searchCalls).toHaveLength(3);
+    expect(new URL(String(searchCalls[1][0])).searchParams.get('pageno')).toBe('2');
   });
 });
 
@@ -1082,5 +1250,114 @@ describe('内置搜索引擎 HTML 解析边界', () => {
     expect(byUrl.get('https://www.so.com/link?url=x')).toBe('dd 摘要');
     expect(byUrl.get('https://so-ok.test/2')).toBe('summary 摘要');
     expect(byUrl.get('https://so-ok.test/3')).toBe('rich 摘要');
+  });
+
+  it('搜狗支持相对 /link 跳转链接并仍跳过自身链接', async () => {
+    const html = `
+      <div class="vrwrap"><a href="https://www.sogou.com/self">自身</a></div>
+      <div class="vrwrap"><a href="/link?url=abc">跳转结果</a><p class="star-wiki">摘要一</p></div>`;
+    const r = await onlyEngine('sogou', html, 10, 'sogou-link');
+    expect(r.success).toBe(true);
+    const results = r.results as Array<{ url: string; title: string }>;
+    expect(results).toHaveLength(1);
+    expect(results[0]).toMatchObject({
+      url: 'https://www.sogou.com/link?url=abc',
+      title: '跳转结果',
+    });
+  });
+
+  it('Bing 支持带额外 class 的 b_algo，并按规范化 URL 去重保留路径大小写', async () => {
+    const html = `
+      <li class="b_algo b_algoBorder"><a href="https://Example.COM/Path/#x">第一条</a><p>s1</p></li>
+      <li class="b_algo"><a href="https://example.com/Path">重复</a><p>s2</p></li>
+      <li class="b_algo"><a href="https://example.com/path">大小写路径</a><p>s3</p></li>`;
+    const r = await onlyEngine('bing', html, 10, 'bing-dedup');
+    expect(r.success).toBe(true);
+    const results = r.results as Array<{ url: string; title: string }>;
+    expect(results.map((x) => x.title)).toEqual(['第一条', '大小写路径']);
+  });
+
+  it('内置引擎响应按 charset 解码 GBK 页面', async () => {
+    const prefix = Buffer.from('<li class="b_algo"><a href="https://charset.test/1">');
+    const suffix = Buffer.from('</a><p>snippet</p></li>');
+    const body = Buffer.concat([prefix, Buffer.from([0xc4, 0xe3, 0xba, 0xc3]), suffix]);
+    fetchMock.mockImplementation(async (url: string, init?: { headers?: Record<string, string> }) => {
+      if (url.includes('bing.com')) {
+        return makeResponse('', {
+          contentType: 'text/html; charset=gbk',
+          arrayBuffer: body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength),
+        });
+      }
+      if (/baidu\.com|sogou\.com|so\.com/.test(url)) return makeResponse('');
+      if (init?.headers?.Range) return makeResponse('');
+      return makeResponse('page '.repeat(40), { contentType: 'text/plain' });
+    });
+    h.browserOpen.mockResolvedValue({ success: false });
+    const r = await handleWebSearch({ query: 'gbk-engine', enhance_snippets: false, max_results: 10 });
+    expect(r.success).toBe(true);
+    const results = r.results as Array<{ title: string }>;
+    expect(results[0].title).toBe('你好');
+  });
+});
+
+describe('web_fetch 深度边界', () => {
+  it('规范化 URL 首尾空白与协议大小写', async () => {
+    fetchMock.mockResolvedValueOnce(makeResponse('plain body long enough', { contentType: 'text/plain' }));
+    const r = await handleWebFetch({ url: '  HTTPS://Example.com/Trim  ' });
+    expect(r.success).toBe(true);
+    expect(String(fetchMock.mock.calls[0][0])).toBe('https://example.com/Trim');
+  });
+
+  it('大小写 Content-Type 与带单引号 charset 正常解析', async () => {
+    const gbk = Buffer.concat([
+      Buffer.from('<html><body><h1>'),
+      Buffer.from([0xc4, 0xe3, 0xba, 0xc3]),
+      Buffer.from(`</h1><p>${'hello '.repeat(40)}</p></body></html>`),
+    ]);
+    fetchMock.mockResolvedValueOnce(
+      makeResponse('', {
+        contentType: "Text/HTML; Charset='GBK'",
+        arrayBuffer: gbk.buffer.slice(gbk.byteOffset, gbk.byteOffset + gbk.byteLength),
+      }),
+    );
+    const r = await handleWebFetch({ url: 'https://example.com/gbk' });
+    expect(r.success).toBe(true);
+    expect(String(r.content)).toContain('你好');
+    expect(String(r.content)).not.toContain('<h1>');
+  });
+
+  it('decodeResponseText 去除 UTF-8 BOM 并支持单引号/空格 charset', () => {
+    expect(decodeResponseText(Buffer.from('\uFEFFhello', 'utf-8'), 'text/plain')).toBe('hello');
+    expect(decodeResponseText(Buffer.from([0xc4, 0xe3, 0xba, 0xc3]), "text/html; Charset = 'GBK'")).toBe('你好');
+  });
+
+  it('空 content-type 嗅探 <div>/<p> 片段并转为文本', async () => {
+    fetchMock.mockResolvedValueOnce(
+      makeResponse(`<div><p>${'sniffed content '.repeat(20)}</p></div>`, { contentType: null }),
+    );
+    const r = await handleWebFetch({ url: 'https://example.com/sniff' });
+    expect(r.success).toBe(true);
+    expect(String(r.content)).toContain('sniffed content');
+    expect(String(r.content)).not.toContain('<div>');
+  });
+
+  it('max_chars 小数向下取整、负数视为不截断', async () => {
+    fetchMock.mockResolvedValueOnce(makeResponse('a'.repeat(100), { contentType: 'text/plain' }));
+    const frac = await handleWebFetch({ url: 'https://example.com/frac', max_chars: 10.9 });
+    expect(frac.length).toBe(10);
+    expect(frac.truncated).toBe(true);
+
+    fetchMock.mockResolvedValueOnce(makeResponse('b'.repeat(100), { contentType: 'text/plain' }));
+    const negative = await handleWebFetch({ url: 'https://example.com/neg', max_chars: -5 });
+    expect(negative.length).toBe(100);
+    expect(negative.truncated).toBe(false);
+  });
+
+  it('404 返回 HTTP 错误与 browser 建议', async () => {
+    fetchMock.mockResolvedValueOnce(makeResponse('missing', { status: 404, contentType: 'text/plain' }));
+    const r = await handleWebFetch({ url: 'https://example.com/missing', retry: false });
+    expect(r.success).toBe(false);
+    expect(String(r.error)).toContain('HTTP 404');
+    expect(String(r.error)).toContain('browser action="open"');
   });
 });

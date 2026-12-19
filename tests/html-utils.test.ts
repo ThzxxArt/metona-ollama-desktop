@@ -28,6 +28,11 @@ describe('decodeHTMLEntities', () => {
   it('多实体混合解码', () => {
     expect(decodeHTMLEntities('&copy; 2026 &mdash; &euro;10')).toBe('\u00A9 2026 \u2014 \u20AC10');
   });
+
+  it('解码 BMP 之外的完整 Unicode 码点，非法码点保持原样', () => {
+    expect(decodeHTMLEntities('&#x1F600;&#128512;')).toBe('😀😀');
+    expect(decodeHTMLEntities('&#x110000;&#xD800;')).toBe('&#x110000;&#xD800;');
+  });
 });
 
 describe('htmlToText', () => {

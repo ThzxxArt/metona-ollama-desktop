@@ -5,20 +5,65 @@
 
 /** 完整 HTML 实体映射（常见实体） */
 const HTML_ENTITIES: Record<string, string> = {
-  '&nbsp;': ' ', '&lt;': '<', '&gt;': '>', '&amp;': '&', '&quot;': '"',
-  '&#39;': "'", '&apos;': "'", '&ensp;': ' ', '&emsp;': ' ',
-  '&copy;': '\u00A9', '&reg;': '\u00AE', '&trade;': '\u2122', '&euro;': '\u20AC',
-  '&pound;': '\u00A3', '&yen;': '\u00A5', '&deg;': '\u00B0', '&middot;': '\u00B7',
-  '&hellip;': '\u2026', '&mdash;': '\u2014', '&ndash;': '\u2013',
-  '&lsquo;': '\u2018', '&rsquo;': '\u2019', '&ldquo;': '\u201C', '&rdquo;': '\u201D',
+  '&nbsp;': ' ',
+  '&lt;': '<',
+  '&gt;': '>',
+  '&amp;': '&',
+  '&quot;': '"',
+  '&#39;': "'",
+  '&apos;': "'",
+  '&ensp;': ' ',
+  '&emsp;': ' ',
+  '&copy;': '\u00A9',
+  '&reg;': '\u00AE',
+  '&trade;': '\u2122',
+  '&euro;': '\u20AC',
+  '&pound;': '\u00A3',
+  '&yen;': '\u00A5',
+  '&deg;': '\u00B0',
+  '&middot;': '\u00B7',
+  '&hellip;': '\u2026',
+  '&mdash;': '\u2014',
+  '&ndash;': '\u2013',
+  '&lsquo;': '\u2018',
+  '&rsquo;': '\u2019',
+  '&ldquo;': '\u201C',
+  '&rdquo;': '\u201D',
   '&bull;': '\u2022',
-  '&times;': '\u00D7', '&divide;': '\u00F7', '&plusmn;': '\u00B1', '&micro;': '\u00B5',
-  '&para;': '\u00B6', '&sect;': '\u00A7', '&laquo;': '\u00AB', '&raquo;': '\u00BB',
-  '&iexcl;': '\u00A1', '&iquest;': '\u00BF', '&not;': '\u00AC', '&shy;': '\u00AD',
-  '&macr;': '\u00AF', '&acute;': '\u00B4', '&cedil;': '\u00B8',
-  '&OElig;': '\u0152', '&oelig;': '\u0153', '&Scaron;': '\u0160', '&scaron;': '\u0161',
-  '&Yuml;': '\u0178', '&circ;': '\u02C6', '&tilde;': '\u02DC',
+  '&times;': '\u00D7',
+  '&divide;': '\u00F7',
+  '&plusmn;': '\u00B1',
+  '&micro;': '\u00B5',
+  '&para;': '\u00B6',
+  '&sect;': '\u00A7',
+  '&laquo;': '\u00AB',
+  '&raquo;': '\u00BB',
+  '&iexcl;': '\u00A1',
+  '&iquest;': '\u00BF',
+  '&not;': '\u00AC',
+  '&shy;': '\u00AD',
+  '&macr;': '\u00AF',
+  '&acute;': '\u00B4',
+  '&cedil;': '\u00B8',
+  '&OElig;': '\u0152',
+  '&oelig;': '\u0153',
+  '&Scaron;': '\u0160',
+  '&scaron;': '\u0161',
+  '&Yuml;': '\u0178',
+  '&circ;': '\u02C6',
+  '&tilde;': '\u02DC',
 };
+
+/** 安全解码 Unicode 码点；非法码点/代理项保持原实体不变。 */
+function decodeCodePoint(value: number): string | null {
+  if (!Number.isFinite(value) || value < 0 || value > 0x10ffff) return null;
+  if (value >= 0xd800 && value <= 0xdfff) return null;
+  try {
+    return String.fromCodePoint(value);
+  } catch {
+    return null;
+  }
+}
 
 /** 解码 HTML 实体 */
 export function decodeHTMLEntities(text: string): string {
@@ -26,9 +71,15 @@ export function decodeHTMLEntities(text: string): string {
   for (const [entity, char] of Object.entries(HTML_ENTITIES)) {
     result = result.replaceAll(entity, char);
   }
-  // 数字实体: &#123; 和 &#x1F;
-  result = result.replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
-  result = result.replace(/&#(\d+);/g, (_, dec) => String.fromCharCode(parseInt(dec, 10)));
+  // 数字实体: &#123; 和 &#x1F600;（支持完整 Unicode 码点）
+  result = result.replace(/&#x([0-9a-fA-F]+);/g, (match, hex) => {
+    const decoded = decodeCodePoint(Number.parseInt(hex, 16));
+    return decoded ?? match;
+  });
+  result = result.replace(/&#(\d+);/g, (match, dec) => {
+    const decoded = decodeCodePoint(Number.parseInt(dec, 10));
+    return decoded ?? match;
+  });
   return result;
 }
 
@@ -59,7 +110,10 @@ export function htmlToText(html: string): string {
   // 清理多余空白（保留换行结构）
   text = text.replace(/[ \t]+/g, ' ');
   text = text.replace(/\n\s*\n\s*\n+/g, '\n\n');
-  text = text.split('\n').map(l => l.trim()).join('\n');
+  text = text
+    .split('\n')
+    .map((l) => l.trim())
+    .join('\n');
   return text.trim();
 }
 
@@ -122,7 +176,10 @@ export function htmlToMarkdown(html: string): string {
   // 清理多余空白
   text = text.replace(/[ \t]+/g, ' ');
   text = text.replace(/\n\s*\n\s*\n+/g, '\n\n');
-  text = text.split('\n').map(l => l.trim()).join('\n');
+  text = text
+    .split('\n')
+    .map((l) => l.trim())
+    .join('\n');
   return text.trim();
 }
 
@@ -142,7 +199,9 @@ const BLOCKED_PATTERNS = [
 /** 检测是否为被拦截页面（Cloudflare/403/验证码/空白页） */
 export function isBlockedPage(html: string): boolean {
   if (html.length < 80) return true;
-  for (const p of BLOCKED_PATTERNS) { if (p.test(html)) return true; }
+  for (const p of BLOCKED_PATTERNS) {
+    if (p.test(html)) return true;
+  }
   return false;
 }
 
@@ -176,7 +235,10 @@ export function computeRelevance(query: string, title: string, snippet: string):
 
   // 3) 标题匹配计分
   for (const token of uniqueCJK) {
-    if (t.includes(token)) { score += 25; break; } // 命中一个 CJK 片段即可
+    if (t.includes(token)) {
+      score += 25;
+      break;
+    } // 命中一个 CJK 片段即可
   }
   for (const word of enWords) {
     if (t.includes(word)) score += 15;

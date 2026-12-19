@@ -45,13 +45,14 @@
 - **最大输出 Token 可调**：默认 4096，范围 256–131072；Ollama 映射 `num_predict`，OpenAI 兼容默认映射 `max_tokens`（仅当服务端明确要求时自动回退 `max_completion_tokens`），Anthropic 兼容映射 `max_tokens`。
 - **远程模型卸载**：自建远程默认在新建会话/退出时释放；Ollama Cloud 自动跳过；支持手动“释放显存”。
 - **Ollama 0.40 能力**：`done_reason` 截断提示、`prompt_eval_cached_count` 缓存命中、云模型徽章、Think 档位、结构化输出。
+- **联网搜索与抓取**：SearXNG JSON / HTML 双模式（Bearer Token / Basic 账号:密码认证）与内置四引擎；`web_fetch` 支持 charset/GBK 解码、Markdown 提取、浏览器回退；全链路 safe-http 手动重定向、DNS pin、跨域剥离认证头与 IPv6 SSRF 防护。
 - **记忆系统 2.0**：中文 bigram + 关键词/IDF + 标签/模糊匹配 + embedding 余弦相似度混合检索；按条目增量清理 embedding 缓存并最多 4 路并发生成缺失向量；Token 预算上下文注入；幂等 TTL 衰减与置顶保护；按会话指纹去重自动提取；面板支持搜索/筛选/排序/编辑/置顶/标签添加；主进程共享格式校验与原子写入，失败自动回退关键词。
 - **`.metona` v3 备份**：可选密码，PBKDF2 + AES-256-GCM；旧版 v1/v2 备份不再支持导入。
 - **消息朗读**：Web Speech API 本地朗读，预留 Ollama speech 适配。
 - **更新检查**：启动后异步检查 GitHub Release，只提示，不静默安装。
 
 > [!WARNING]
-> **0.19.2** 记忆系统优化增强与修复：embedding 缓存改为按条目增量删除（新增/仅非正文更新不再清空全部向量，删除/TTL/内容编辑只清理受影响 ID），缺失向量最多 4 路并发生成；工作空间切换与备份恢复会清空全局 embedding 缓存避免跨空间/旧 ID 误命中；第 11 条之后的全局规则/偏好/置顶也可被关键词命中；标签也纳入安全扫描并统一回退 untagged；记忆面板添加支持标签输入；工具 search limit 钳制 1-50；新增批量删除 embedding IPC。可直接覆盖 0.19.1。
+> **0.19.3** 网络搜索与网页抓取深度修复：SearXNG Basic 认证/Bearer 规范化、实例地址 `/search` 后缀与引擎列表清洗、认证失败提示、结果 HTML 实体与 Unicode 清洗、危险 URL 过滤、按主机/路径大小写规范化去重、不可用引擎原因与非数组容错、稀疏分页继续翻页、HTML 模式 charset 解码；`web_fetch` 与内置四引擎统一走 safe-http（整包超时/4MB 限制/字符集解码），支持大小写 Content-Type、空类型 HTML 嗅探与 BOM 去除；safe-http 跨域重定向剥离 Authorization/Cookie 并强化 IPv6/IPv4-mapped/NAT64 SSRF 判定；HTML 数字实体支持完整 Unicode 码点；SearXNG 配置保存规范化 URL 并提示 Key 未持久化。可直接覆盖 0.19.2。
 
 ## 界面预览
 
@@ -75,11 +76,11 @@
 
 | 平台 | 产物 | 说明 |
 |---|---|---|
-| Windows x64 | `Metona.Ollama.Setup.v0.19.2.exe` | NSIS 安装包；未签名，SmartScreen 可能提示 |
-| Linux x64 | `Metona.Ollama.v0.19.2-x86_64.AppImage` | 免安装，`chmod +x` 后运行 |
-| Linux x64 | `metona-ollama_0.19.2_amd64.deb` | Debian / Ubuntu 安装包 |
-| macOS x64 | `Metona.Ollama.v0.19.2-mac-x64.zip` | 未签名、未公证 |
-| macOS arm64 | `Metona.Ollama.v0.19.2-mac-arm64.zip` | Apple Silicon |
+| Windows x64 | `Metona.Ollama.Setup.v0.19.3.exe` | NSIS 安装包；未签名，SmartScreen 可能提示 |
+| Linux x64 | `Metona.Ollama.v0.19.3-x86_64.AppImage` | 免安装，`chmod +x` 后运行 |
+| Linux x64 | `metona-ollama_0.19.3_amd64.deb` | Debian / Ubuntu 安装包 |
+| macOS x64 | `Metona.Ollama.v0.19.3-mac-x64.zip` | 未签名、未公证 |
+| macOS arm64 | `Metona.Ollama.v0.19.3-mac-arm64.zip` | Apple Silicon |
 
 每个 Release 附带 `SHA256SUMS.txt`。macOS 首次打开如被拦截，可在“系统设置 → 隐私与安全性”中允许，或执行：
 
@@ -256,8 +257,8 @@ npm start
 ## 发布
 
 ```bash
-git tag v0.19.2
-git push origin v0.19.2
+git tag v0.19.3
+git push origin v0.19.3
 ```
 
 GitHub Actions 会构建 Windows / Linux / macOS 产物，生成 `SHA256SUMS.txt` 并创建 Release。发布流程见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#发布)。

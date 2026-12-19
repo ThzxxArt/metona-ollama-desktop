@@ -68,9 +68,7 @@ const IPV4_RANGES: Array<[number, number]> = [
 ];
 
 function ipv4ToInt(ip: string): number {
-  return ip
-    .split('.')
-    .reduce((acc, part) => ((acc << 8) + (Number.parseInt(part, 10) & 0xff)) >>> 0, 0);
+  return ip.split('.').reduce((acc, part) => ((acc << 8) + (Number.parseInt(part, 10) & 0xff)) >>> 0, 0);
 }
 
 function inIpv4Range(ip: string, base: number, prefix: number): boolean {
@@ -82,35 +80,64 @@ function normalizeIpv6(ip: string): string {
   return ip.toLowerCase().replace(/^\[|\]$/g, '');
 }
 
-/** 把 IPv4-mapped IPv6（::ffff:127.0.0.1 / ::ffff:7f00:1）还原为 IPv4。 */
-function extractMappedIpv4(ip: string): string | null {
-  const lower = normalizeIpv6(ip);
-  const dotted = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(lower);
-  if (dotted) return dotted[1];
-  const hex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(lower);
-  if (hex) {
-    const hi = Number.parseInt(hex[1], 16);
-    const lo = Number.parseInt(hex[2], 16);
-    return `${hi >> 8}.${hi & 0xff}.${lo >> 8}.${lo & 0xff}`;
+/** 解析 IPv6 为 8 个 16 位分组（支持 :: 压缩、尾部点分 IPv4、展开形式）。 */
+function parseIpv6Groups(ip: string): number[] | null {
+  let normalized = ip;
+  if (normalized.includes('.')) {
+    const lastColon = normalized.lastIndexOf(':');
+    if (lastColon < 0) return null;
+    const tail = normalized.slice(lastColon + 1);
+    if (!net.isIPv4(tail)) return null;
+    const parts = tail.split('.').map((part) => Number.parseInt(part, 10));
+    const hi = ((parts[0] << 8) | parts[1]).toString(16);
+    const lo = ((parts[2] << 8) | parts[3]).toString(16);
+    normalized = `${normalized.slice(0, lastColon + 1)}${hi}:${lo}`;
   }
-  return null;
+  const halves = normalized.split('::');
+  if (halves.length > 2) return null;
+  const left = halves[0] ? halves[0].split(':') : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
+  if (halves.length === 1 && left.length !== 8) return null;
+  if (left.length + right.length > 8) return null;
+  const fill = halves.length === 2 ? 8 - left.length - right.length : 0;
+  const groups = [...left, ...Array<string>(fill).fill('0'), ...right];
+  if (groups.length !== 8) return null;
+  const nums = groups.map((group) => (/^[0-9a-f]{1,4}$/.test(group) ? Number.parseInt(group, 16) : Number.NaN));
+  return nums.every(Number.isInteger) ? nums : null;
+}
+
+function ipv4FromGroups(hi: number, lo: number): string {
+  return `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
 }
 
 /** 判断 IP 是否为环回/内网/链路本地/CGNAT/保留/组播地址。 */
 export function isPrivateIp(ip: string): boolean {
   const normalized = normalizeIpv6(ip);
-  const mapped = extractMappedIpv4(normalized);
-  if (mapped) return isPrivateIp(mapped);
-
   if (net.isIPv4(normalized)) {
     return IPV4_RANGES.some(([base, prefix]) => inIpv4Range(normalized, base, prefix));
   }
 
-  if (net.isIPv6(normalized)) {
-    if (normalized === '::' || normalized === '::1') return true;
-    if (normalized.startsWith('fc') || normalized.startsWith('fd')) return true; // fc00::/7
-    if (/^fe[89ab]/.test(normalized)) return true; // fe80::/10
-    if (normalized.startsWith('ff')) return true; // ff00::/8
+  if (net.isIPv6(normalized) || (normalized.includes('%') && net.isIPv6(normalized.split('%')[0]))) {
+    // 带 zone id（如 fe80::1%eth0）属于本地接口作用域，一律视为内网。
+    if (normalized.includes('%')) return true;
+    const groups = parseIpv6Groups(normalized);
+    if (!groups) return true;
+    const [g0, g1, g2, g3, g4, g5, g6, g7] = groups;
+    if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) return true; // ::/96
+    if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0xffff) {
+      return isPrivateIp(ipv4FromGroups(g6, g7)); // IPv4-mapped ::ffff:0:0/96
+    }
+    if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0xffff && g5 === 0) {
+      return isPrivateIp(ipv4FromGroups(g6, g7)); // IPv4-translated
+    }
+    if (g0 === 0x0064 && g1 === 0xff9b && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) {
+      return isPrivateIp(ipv4FromGroups(g6, g7)); // NAT64 64:ff9b::/96
+    }
+    if (g0 === 0x0064 && g1 === 0xff9b && g2 === 0x0001) return true; // NAT64 local-use 64:ff9b:1::/48
+    if ((g0 & 0xfe00) === 0xfc00) return true; // fc00::/7 ULA
+    if ((g0 & 0xffc0) === 0xfe80) return true; // fe80::/10
+    if ((g0 & 0xff00) === 0xff00) return true; // ff00::/8 multicast
+    if (g0 === 0x2001 && g1 === 0x0db8) return true; // 2001:db8::/32 documentation
     return false;
   }
   return false;
@@ -137,7 +164,7 @@ export function validateSafeUrl(
   if (url.username || url.password) {
     return { ok: false, reason: 'URL 不允许内嵌账号密码' };
   }
-  const host = stripIpv6Brackets(url.hostname.toLowerCase());
+  const host = stripIpv6Brackets(url.hostname.toLowerCase()).replace(/\.+$/, '');
   if (!allowPrivateHosts) {
     if (host === 'localhost' || PRIVATE_HOST_SUFFIXES.some((suffix) => host.endsWith(suffix))) {
       return { ok: false, reason: `禁止访问本机/本地域名: ${host}` };
@@ -153,10 +180,7 @@ export function validateSafeUrl(
  * 解析域名并返回一个可 pin 的公网地址。
  * 任一解析结果为私网地址即拒绝（防止多 A 记录里混入内网）。
  */
-export async function resolvePublicAddress(
-  host: string,
-  allowPrivateHosts = false,
-): Promise<ResolvedAddress> {
+export async function resolvePublicAddress(host: string, allowPrivateHosts = false): Promise<ResolvedAddress> {
   const literalFamily = net.isIP(host);
   if (literalFamily) {
     if (!allowPrivateHosts && isPrivateIp(host)) {
@@ -208,9 +232,7 @@ export function headersToRecord(headers: http.IncomingHttpHeaders): Record<strin
 }
 
 /** 构建响应解压流；HTTP 传输编码必须在业务解析前还原。 */
-function createDecodedStream(
-  res: http.IncomingMessage,
-): { stream: NodeJS.ReadableStream; encoding: string } {
+function createDecodedStream(res: http.IncomingMessage): { stream: NodeJS.ReadableStream; encoding: string } {
   const encoding = String(res.headers['content-encoding'] || '')
     .toLowerCase()
     .trim();
@@ -231,11 +253,7 @@ function createDecodedStream(
   return { stream, encoding };
 }
 
-function requestOnce(
-  url: URL,
-  resolved: ResolvedAddress,
-  options: SafeRequestOptions,
-): Promise<SafeResponse> {
+function requestOnce(url: URL, resolved: ResolvedAddress, options: SafeRequestOptions): Promise<SafeResponse> {
   return new Promise<SafeResponse>((resolve, reject) => {
     const transport = url.protocol === 'https:' ? https : http;
     const method = (options.method || 'GET').toUpperCase();
@@ -423,13 +441,22 @@ export async function safeRequest(rawUrl: string, options: SafeRequestOptions): 
   let current = rawUrl;
   let method = (options.method || 'GET').toUpperCase();
   let body = options.body;
+  let headers = options.headers ? { ...options.headers } : undefined;
+  let initialOrigin = '';
+  const sensitiveHeaders = new Set(['authorization', 'cookie', 'proxy-authorization']);
 
   for (let hop = 0; hop <= (options.maxRedirects ?? 5); hop++) {
     const validation = validateSafeUrl(current, options.allowPrivateHosts === true);
     if (!validation.ok) throw new Error(validation.reason!);
     const url = validation.url!;
+    if (hop === 0) {
+      initialOrigin = url.origin.toLowerCase();
+    } else if (url.origin.toLowerCase() !== initialOrigin && headers) {
+      // 跨域重定向不转发认证/Cookie 头（与浏览器 fetch 行为一致）。
+      headers = Object.fromEntries(Object.entries(headers).filter(([key]) => !sensitiveHeaders.has(key.toLowerCase())));
+    }
     const resolved = await resolvePublicAddress(stripIpv6Brackets(url.hostname), options.allowPrivateHosts === true);
-    const response = await requestOnce(url, resolved, { ...options, method, body });
+    const response = await requestOnce(url, resolved, { ...options, method, body, headers });
 
     if (REDIRECT_STATUSES.has(response.status)) {
       const location = response.headers.location;

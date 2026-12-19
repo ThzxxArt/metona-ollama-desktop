@@ -40,11 +40,26 @@ describe('safe-http — IP 范围', () => {
     '::ffff:127.0.0.1',
     '::ffff:7f00:1',
     '::ffff:10.0.0.1',
+    '0:0:0:0:0:ffff:127.0.0.1',
+    '0:0:0:0:0:ffff:7f00:1',
+    '::127.0.0.1',
+    '::ffff:0:127.0.0.1',
+    '64:ff9b::7f00:1',
+    '2001:db8::1',
+    'fe80::1%eth0',
   ])('内网/保留地址: %s', (ip) => {
     expect(isPrivateIp(ip)).toBe(true);
   });
 
-  it.each(['8.8.8.8', '1.1.1.1', '172.15.255.255', '172.32.0.1', '2606:4700::1111'])('公网地址: %s', (ip) => {
+  it.each([
+    '8.8.8.8',
+    '1.1.1.1',
+    '172.15.255.255',
+    '172.32.0.1',
+    '2606:4700::1111',
+    '::ffff:8.8.8.8',
+    '::ffff:808:808',
+  ])('公网地址: %s', (ip) => {
     expect(isPrivateIp(ip)).toBe(false);
   });
 });
@@ -55,8 +70,10 @@ describe('safe-http — URL 校验', () => {
     ['file:///etc/passwd', '协议'],
     ['http://user:pass@example.com/', '账号密码'],
     ['http://localhost:11434/', '本地域名'],
+    ['http://localhost./', '本地域名'],
     ['http://foo.internal/', '本地域名'],
     ['http://bar.local/', '本地域名'],
+    ['http://baz.home.arpa/', '本地域名'],
     ['http://127.0.0.1/', '内网'],
     ['http://[::1]/', '内网'],
     ['http://169.254.169.254/latest/meta-data', '内网'],
@@ -363,6 +380,63 @@ describe('safe-http — 实际请求（本地回环仅测试用 allowPrivateHost
 
     const lower = await safeRequest(`${base}/ok`, { method: 'get', maxBytes: 100, allowPrivateHosts: true });
     expect(lower.status).toBe(200);
+  });
+
+  it('跨域重定向移除 Authorization/Cookie，同源重定向保留，自定义头透传', async () => {
+    const targetHeaders: http.IncomingHttpHeaders[] = [];
+    const redirectorHeaders: http.IncomingHttpHeaders[] = [];
+    const target = http.createServer((req, res) => {
+      targetHeaders.push(req.headers);
+      res.writeHead(200, { 'content-type': 'text/plain' });
+      res.end('cross-ok');
+    });
+    await new Promise<void>((resolve) => target.listen(0, '127.0.0.1', resolve));
+    const targetPort = (target.address() as AddressInfo).port;
+    const redirector = http.createServer((req, res) => {
+      if (req.url === '/cross') {
+        res.writeHead(302, { location: `http://127.0.0.1:${targetPort}/target` });
+        res.end();
+        return;
+      }
+      if (req.url === '/same') {
+        res.writeHead(302, { location: '/ok' });
+        res.end();
+        return;
+      }
+      if (req.url === '/ok') {
+        redirectorHeaders.push(req.headers);
+        res.writeHead(200, { 'content-type': 'text/plain' });
+        res.end('same-ok');
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise<void>((resolve) => redirector.listen(0, '127.0.0.1', resolve));
+    const redirectorBase = `http://127.0.0.1:${(redirector.address() as AddressInfo).port}`;
+    try {
+      const cross = await safeRequest(`${redirectorBase}/cross`, {
+        headers: { Authorization: 'Bearer secret', Cookie: 'sid=1', 'X-Custom': 'keep' },
+        maxBytes: 100,
+        allowPrivateHosts: true,
+      });
+      expect(cross.body.toString()).toBe('cross-ok');
+      expect(targetHeaders[0].authorization).toBeUndefined();
+      expect(targetHeaders[0].cookie).toBeUndefined();
+      expect(targetHeaders[0]['x-custom']).toBe('keep');
+
+      const same = await safeRequest(`${redirectorBase}/same`, {
+        headers: { Authorization: 'Bearer secret', Cookie: 'sid=1' },
+        maxBytes: 100,
+        allowPrivateHosts: true,
+      });
+      expect(same.body.toString()).toBe('same-ok');
+      expect(redirectorHeaders[0].authorization).toBe('Bearer secret');
+      expect(redirectorHeaders[0].cookie).toBe('sid=1');
+    } finally {
+      await new Promise<void>((resolve) => redirector.close(() => resolve()));
+      await new Promise<void>((resolve) => target.close(() => resolve()));
+    }
   });
 
   it('自动解压 gzip/deflate/br 并移除压缩头', async () => {

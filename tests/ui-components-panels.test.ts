@@ -1508,6 +1508,23 @@ describe('searxng-modal', () => {
     expect(hoisted.toast).toHaveBeenCalledWith('保存 SearXNG 配置失败: batch fail', 'error');
   });
 
+  it('保存时规范化 /search 后缀并提示 Key 未持久化', async () => {
+    el<HTMLInputElement>('#searxngUrl').value = '  HTTPS://S.example.com/search/  ';
+    el<HTMLInputElement>('#searxngAuthKey').value = 'basic-user:pass';
+    hoisted.setSearxngKey.mockResolvedValueOnce({
+      success: true,
+      hasKey: true,
+      error: '系统安全存储不可用',
+    } as never);
+    hoisted.saveSettingsBatch.mockResolvedValueOnce({ success: true });
+    el('#btnSaveSearxng').click();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(searxngConfig.url).toBe('HTTPS://S.example.com');
+    const batch = hoisted.saveSettingsBatch.mock.calls.at(-1)![0] as Array<{ key: string; value: unknown }>;
+    expect(batch).toContainEqual({ key: 'searxng_url', value: 'HTTPS://S.example.com' });
+    expect(hoisted.toast).toHaveBeenCalledWith('SearXNG Key 未持久化: 系统安全存储不可用', 'warning', 4000);
+  });
+
   it('未启用/零值配置同步为空表单并支持重复初始化', async () => {
     initSearxngModal();
     hoisted.getSetting.mockImplementation(async (_key: string, def: unknown) => def);

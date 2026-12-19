@@ -95,17 +95,17 @@ function syncFormFromConfig(): void {
   (document.querySelector('#searxngLanguage') as HTMLSelectElement).value = searxngConfig.language;
   (document.querySelector('#searxngSafeSearch') as HTMLSelectElement).value = String(searxngConfig.safesearch);
   (document.querySelector('#searxngTimeRange') as HTMLSelectElement).value = searxngConfig.time_range || '';
-  (document.querySelector('#searxngMaxResults') as HTMLInputElement).value = searxngConfig.max_results > 0 ? String(searxngConfig.max_results) : '';
+  (document.querySelector('#searxngMaxResults') as HTMLInputElement).value =
+    searxngConfig.max_results > 0 ? String(searxngConfig.max_results) : '';
   (document.querySelector('#searxngAuthKey') as HTMLInputElement).value = '';
   (document.querySelector('#searxngAuthType') as HTMLSelectElement).value = searxngConfig.auth_type;
   const authKeyInput = document.querySelector('#searxngAuthKey') as HTMLInputElement;
   void Promise.resolve(window.metonaDesktop?.ollama?.hasSearxngKey?.()).then((hasStoredKey) => {
-    authKeyInput.placeholder = hasStoredKey
-      ? '已加密保存；留空保持不变，输入新值覆盖'
-      : '可选：Bearer/Basic 认证 Key';
+    authKeyInput.placeholder = hasStoredKey ? '已加密保存；留空保持不变，输入新值覆盖' : '可选：Bearer/Basic 认证 Key';
   });
   (document.querySelector('#searxngFormat') as HTMLSelectElement).value = searxngConfig.format;
-  (document.querySelector('#searxngFetchCount') as HTMLInputElement).value = searxngConfig.fetch_count > 0 ? String(searxngConfig.fetch_count) : '';
+  (document.querySelector('#searxngFetchCount') as HTMLInputElement).value =
+    searxngConfig.fetch_count > 0 ? String(searxngConfig.fetch_count) : '';
   (document.querySelector('#searxngFetchMode') as HTMLSelectElement).value = searxngConfig.fetch_mode;
   const toggle = document.querySelector('#toggleSearxngEnabled') as HTMLInputElement;
   toggle.checked = searxngConfig.enabled;
@@ -185,13 +185,17 @@ export function initSearxngModal(): void {
 
   // ── 保存按钮 ──
   document.querySelector('#btnSaveSearxng')!.addEventListener('click', async () => {
-    const url = (document.querySelector('#searxngUrl') as HTMLInputElement).value.trim();
+    const rawUrl = (document.querySelector('#searxngUrl') as HTMLInputElement).value.trim();
+    const url = rawUrl
+      .replace(/\/+$/, '')
+      .replace(/\/search$/i, '')
+      .replace(/\/+$/, '');
     if (!url) {
       const { showToast } = await import('./toast.js');
       showToast('SearXNG API 地址不能为空', 'error');
       return;
     }
-    if (!/^https?:\/\/.+/.test(url)) {
+    if (!/^https?:\/\/.+/i.test(url)) {
       const { showToast } = await import('./toast.js');
       showToast('SearXNG API 地址格式不正确，需以 http:// 或 https:// 开头', 'error');
       return;
@@ -205,10 +209,12 @@ export function initSearxngModal(): void {
     searxngConfig.max_results = parseInt((document.querySelector('#searxngMaxResults') as HTMLInputElement).value) || 0;
     const typedAuthKey = (document.querySelector('#searxngAuthKey') as HTMLInputElement).value.trim();
     searxngConfig.auth_key = '';
-    searxngConfig.auth_type = (document.querySelector('#searxngAuthType') as HTMLSelectElement).value as 'bearer' | 'basic';
+    searxngConfig.auth_type = (document.querySelector('#searxngAuthType') as HTMLSelectElement).value as
+      'bearer' | 'basic';
     searxngConfig.format = (document.querySelector('#searxngFormat') as HTMLSelectElement).value;
     searxngConfig.fetch_count = parseInt((document.querySelector('#searxngFetchCount') as HTMLInputElement).value) || 0;
-    searxngConfig.fetch_mode = (document.querySelector('#searxngFetchMode') as HTMLSelectElement).value as 'sequential' | 'random';
+    searxngConfig.fetch_mode = (document.querySelector('#searxngFetchMode') as HTMLSelectElement).value as
+      'sequential' | 'random';
     if (typedAuthKey) {
       const result = await window.metonaDesktop?.ollama?.setSearxngKey?.(typedAuthKey);
       if (result && !result.success) {
@@ -216,8 +222,13 @@ export function initSearxngModal(): void {
         showToast(result.error || 'SearXNG Key 保存失败', 'error');
         return;
       }
+      if (result?.error) {
+        const { showToast } = await import('./toast.js');
+        showToast(`SearXNG Key 未持久化: ${result.error}`, 'warning', 4000);
+      }
       (document.querySelector('#searxngAuthKey') as HTMLInputElement).value = '';
-      (document.querySelector('#searxngAuthKey') as HTMLInputElement).placeholder = '已加密保存；留空保持不变，输入新值覆盖';
+      (document.querySelector('#searxngAuthKey') as HTMLInputElement).placeholder =
+        '已加密保存；留空保持不变，输入新值覆盖';
     }
     const db = state.get<ChatDB | null>(KEYS.DB);
     if (db) {
