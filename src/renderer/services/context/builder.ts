@@ -188,6 +188,18 @@ export function buildContext(allMessages: OllamaMessage[], options: ContextBuild
     return result;
   }
 
+  // 缓存优先：完整历史仍在 token 预算内时不摘要、不丢弃，保持 append-only 稳定前缀。
+  // 早期摘要会每轮改写上下文中部，导致所有后续消息的 Prefix Cache 全部失效。
+  const fullResult = [...result, ...nonSystemMessages];
+  const fitted = trimByTokenLimit(fullResult, opts.maxTokens);
+  if (fitted.length === fullResult.length) {
+    logInfo(
+      `上下文构建: 保留全部 ${nonSystemMessages.length} 条消息（预算内，优先前缀缓存）`,
+      `估算 tokens: ${estimateTokens(fitted.map((m) => m.content).join(''))}`,
+    );
+    return fitted;
+  }
+
   const recentMessages = nonSystemMessages.slice(-opts.windowSize);
   const olderMessages = nonSystemMessages.slice(0, -opts.windowSize);
   const compressedMsgs = olderMessages.filter((m) => m.compressed);

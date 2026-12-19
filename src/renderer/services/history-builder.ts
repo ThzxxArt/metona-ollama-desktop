@@ -17,7 +17,7 @@ import { formatToolResultForModel } from './result-formatter.js';
 import { buildToolResultEnvelope } from './tool-result-envelope.js';
 import type { ChatMessage, OllamaMessage } from '../types.js';
 
-export function buildHistoryMessages(msgs: ChatMessage[], maxCount = 20): OllamaMessage[] {
+export function buildHistoryMessages(msgs: ChatMessage[], maxCount = 200): OllamaMessage[] {
   // 定位最后一条 user 消息（即本轮当前输入），排除它及其后的所有消息
   let lastUserIdx = -1;
   for (let i = msgs.length - 1; i >= 0; i--) {

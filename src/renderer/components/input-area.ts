@@ -555,7 +555,7 @@ async function handleRetry(): Promise<void> {
 
   // 始终走 Agent Loop
   // ── 构建历史消息：history-builder 自动排除末尾的当前用户消息（重试目标）──
-  const historyMessages = buildHistoryMessages(currentSession.messages, 30);
+  const historyMessages = buildHistoryMessages(currentSession.messages, 200);
 
     let retryMonitor: ReturnType<typeof setInterval> | null = null;
     let retryContent = '';
@@ -1256,7 +1256,7 @@ async function sendMessageWithAgentLoop(text: string, currentSession: ChatSessio
   // ── 构建历史消息（含工具调用和结果，消除跨 Loop 上下文断裂）──
   // history-builder 自动排除末尾的当前用户消息（由 handleInit 以
   // userContent/images 重新注入），否则用户消息与图片会被发送两份
-  const historyMessages = buildHistoryMessages(freshSession.messages, 30);
+  const historyMessages = buildHistoryMessages(freshSession.messages, 200);
 
   let assistantContent = '';
   let thinkContent = '';

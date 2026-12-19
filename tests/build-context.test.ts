@@ -14,12 +14,31 @@ describe('buildContext — 滑动窗口构建', () => {
     expect(out[0].content).toBe('消息 0');
   });
 
-  it('超过窗口时保留最近 windowSize 条', () => {
+  it('预算内超过窗口仍保留全部消息（稳定前缀缓存优先）', () => {
     const msgs = makeMsgs(30);
     const out = buildContext(msgs, { windowSize: 10, maxTokens: 131072 });
-    // 最近的 10 条（索引 20-29）保留
+    // 预算充足时不摘要/不丢弃，保持 append-only 的稳定前缀
+    expect(out.length).toBe(30);
     expect(out.some((m) => m.content === '消息 25')).toBe(true);
-    expect(out.some((m) => m.content === '消息 0')).toBe(false);
+    expect(out.some((m) => m.content === '消息 0')).toBe(true);
+  });
+
+  it('追加新消息时既有前缀保持稳定', () => {
+    const base = makeMsgs(30);
+    const next: OllamaMessage[] = [...base, { role: 'user', content: '消息 30' }];
+    const first = buildContext(base, { windowSize: 20, maxTokens: 131072 });
+    const second = buildContext(next, { windowSize: 20, maxTokens: 131072 });
+    expect(second.slice(0, first.length).map((m) => m.content)).toEqual(first.map((m) => m.content));
+  });
+
+  it('超过窗口且超预算时摘要旧消息并保留窗口', () => {
+    const msgs = Array.from({ length: 30 }, (_, i) => ({
+      role: 'user' as const,
+      content: `消息 ${i} ` + 'x'.repeat(400),
+    }));
+    const out = buildContext(msgs, { windowSize: 10, maxTokens: 300 });
+    expect(out.some((m) => m.content === '消息 29' || m.content.includes('消息 29'))).toBe(true);
+    expect(out.length).toBeLessThan(30);
   });
 
   it('system 消息置于最前', () => {

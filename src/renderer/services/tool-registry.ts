@@ -110,7 +110,8 @@ export async function refreshMCPTools(): Promise<void> {
       return true;
     });
     const skipped = rawTools.length - filtered.length;
-    _mcpToolCache = filtered;
+    // MCP 返回顺序可能不稳定；按名称排序保持工具定义前缀稳定，提升 Prompt Cache 命中率。
+    _mcpToolCache = filtered.sort((a, b) => a.function.name.localeCompare(b.function.name));
     if (filtered.length > 0) {
       logInfo(`MCP 工具已注册: ${filtered.length} 个${skipped > 0 ? `（${skipped} 个因重名被跳过）` : ''}`, filtered.map(t => t.function.name).join(', '));
     }

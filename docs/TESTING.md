@@ -1,4 +1,4 @@
-# 测试指南（0.18.44）
+# 测试指南（0.18.45）
 
 ## 1. 分层
 
@@ -44,6 +44,7 @@
 | 回归 | 设置面板 MCP/工具模式/SearXNG 保存失败反馈                                                                                 | `tests/ui-components.test.ts`、`tests/ui-components-panels.test.ts` |
 | 回归 | 设置面板异步失败统一提示与回滚                                                                                             | `tests/ui-components.test.ts`、`tests/ui-components-panels.test.ts` |
 | 回归 | 并发模型列表、清空历史、连接配置、工作空间与 SearXNG 打开失败                                                               | `tests/ui-components.test.ts`、`tests/ui-components-panels.test.ts` |
+| 回归 | 提示词前缀缓存（动态尾部、预算内全历史、历史上限、MCP 排序）                                                               | `tests/agent-states.test.ts`、`tests/build-context.test.ts`、`tests/history-builder.test.ts`、`tests/agent-tool-registry.test.ts` |
 | E2E  | Playwright Electron：设置、连接、工具面板                                                                               | `tests/e2e/*.spec.ts`                                     |
 
 ## 2. 常用命令
@@ -69,10 +70,10 @@ xvfb-run -a npm run test:e2e
 
 - 测试文件：94
 - E2E 文件：2（`tests/e2e/app.spec.ts` 与 `tests/e2e/layout.spec.ts`）
-- 通过：2103（2 skipped，均为平台条件跳过）
+- 通过：2108（2 skipped，均为平台条件跳过）
 - 跳过：2
-- 单元覆盖率（全仓 `src/**/*.ts`）：statements 94.23% / branches 85.35% / functions 95.00% / lines 95.57%
-- E2E 合并后覆盖率：statements 97.81% / branches 86.57% / functions 95.65% / lines 98.15%
+- 单元覆盖率（全仓 `src/**/*.ts`）：statements 94.32% / branches 85.42% / functions 94.96% / lines 95.65%
+- E2E 合并后覆盖率：statements 97.81% / branches 86.64% / functions 95.60% / lines 98.15%
 
 ## 4. 覆盖率门槛
 

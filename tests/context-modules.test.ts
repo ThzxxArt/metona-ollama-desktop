@@ -145,9 +145,9 @@ describe('context builder', () => {
     expect(out[0].content).toContain('ws');
   });
 
-  it('buildContext 超窗口时摘要旧消息', () => {
+  it('超窗口且超预算时摘要旧消息', () => {
     const messages = Array.from({ length: 100 }, (_, i) => msg(i % 2 ? 'assistant' : 'user', `message ${i}`));
-    const out = buildContext(messages, { windowSize: 10, summaryBatchSize: 5, maxTokens: 100000 });
+    const out = buildContext(messages, { windowSize: 10, summaryBatchSize: 5, maxTokens: 200 });
     expect(out.some((m) => m.compressed)).toBe(true);
   });
 

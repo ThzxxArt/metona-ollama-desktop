@@ -540,10 +540,12 @@ describe('handleInit', () => {
     const ctx = makeCtx({ state: S.INIT });
     await handleInit(ctx, api as never, 'm', callbacks(), 'hello', ['pic'], history, session);
     expect(ctx.messages[0].role).toBe('system');
-    expect(ctx.messages[0].content).toContain('【工作空间】');
     expect(ctx.messages[0].content).toContain('安全规则');
     expect(ctx.messages[0].content).toContain('[Harness 执行协议]');
-    expect(ctx.messages[0].content).toContain('[运行时状态]');
+    expect(ctx.messages[0].content).toContain('[环境] test');
+    expect(ctx.messages[0].content).not.toContain('[日期] test');
+    expect(ctx.messages[0].content).not.toContain('【工作空间】');
+    expect(ctx.messages[0].content).not.toContain('[运行时状态]');
     expect(ctx.messages[1]).toMatchObject({
       role: 'user',
       content: 'old',
@@ -553,8 +555,12 @@ describe('handleInit', () => {
       compressed: true,
     });
     expect(ctx.messages[1].tool_calls).toHaveLength(1);
-    expect(ctx.messages.at(-1)).toMatchObject({ role: 'user', content: 'hello', images: ['pic'] });
-    expect(state.get('_lastSystemPrompt')).toContain('【工作空间】');
+    expect(ctx.messages.at(-1)).toMatchObject({ role: 'user', images: ['pic'] });
+    expect(ctx.messages.at(-1)!.content).toContain('hello');
+    expect(ctx.messages.at(-1)!.content).toContain('[日期] test');
+    expect(ctx.messages.at(-1)!.content).toContain('【工作空间】');
+    expect(ctx.messages.at(-1)!.content).toContain('[运行时状态]');
+    expect(state.get('_lastSystemPrompt')).toBe(ctx.messages[0].content);
   });
 
   it('图片-only 消息仍注入全局 rule/preference 记忆', async () => {
@@ -565,17 +571,18 @@ describe('handleInit', () => {
     await handleInit(ctx, api as never, 'm', callbacks(), '', ['a'], [], session);
     expect(hoisted.getGlobalMemories).toHaveBeenCalledWith(6);
     expect(hoisted.search).not.toHaveBeenCalled();
-    expect(ctx.messages[0].content).toContain('memory context');
+    expect(ctx.messages[0].content).not.toContain('memory context');
+    expect(ctx.messages.at(-1)!.content).toContain('memory context');
   });
 
   it('空文本带单图/多图时生成默认用户消息', async () => {
     const ctx1 = makeCtx({ state: S.INIT });
     await handleInit(ctx1, api as never, 'm', callbacks(), '', ['a'], [], session);
-    expect(ctx1.messages.at(-1)!.content).toBe('请分析这张图片');
+    expect(ctx1.messages.at(-1)!.content.startsWith('请分析这张图片')).toBe(true);
 
     const ctx2 = makeCtx({ state: S.INIT });
     await handleInit(ctx2, api as never, 'm', callbacks(), '', ['a', 'b'], [], session);
-    expect(ctx2.messages.at(-1)!.content).toBe('请分析这 2 张图片');
+    expect(ctx2.messages.at(-1)!.content.startsWith('请分析这 2 张图片')).toBe(true);
   });
 
   it('注入相关记忆与历史会话摘要', async () => {
@@ -586,11 +593,31 @@ describe('handleInit', () => {
     const ctx = makeCtx({ state: S.INIT });
     await handleInit(ctx, api as never, 'm', callbacks(), 'hello', [], [], session);
     const system = ctx.messages[0].content;
-    expect(system).toContain('MEMORY-CONTEXT');
-    expect(system).toContain('SUMMARY-CONTEXT');
-    expect(system).toContain('[历史会话摘要]');
+    const tail = ctx.messages.at(-1)!.content;
+    expect(system).not.toContain('MEMORY-CONTEXT');
+    expect(system).not.toContain('SUMMARY-CONTEXT');
+    expect(tail).toContain('MEMORY-CONTEXT');
+    expect(tail).toContain('SUMMARY-CONTEXT');
+    expect(tail).toContain('[历史会话摘要]');
     expect(system).toContain('安全规则');
-    expect(system).not.toContain('REFERENCE_DATA');
+    expect(tail).not.toContain('REFERENCE_DATA');
+  });
+
+  it('不同查询保持相同 system 稳定前缀，动态上下文只在 user 尾部', async () => {
+    const ctx1 = makeCtx({ state: S.INIT });
+    hoisted.search.mockResolvedValueOnce([{ id: 'm1', content: 'fact1' }]);
+    hoisted.formatMemoryContext.mockReturnValueOnce('MEMORY-ONE');
+    await handleInit(ctx1, api as never, 'm', callbacks(), 'query one', [], [], session);
+
+    const ctx2 = makeCtx({ state: S.INIT });
+    hoisted.search.mockResolvedValueOnce([{ id: 'm2', content: 'fact2' }]);
+    hoisted.formatMemoryContext.mockReturnValueOnce('MEMORY-TWO');
+    await handleInit(ctx2, api as never, 'm', callbacks(), 'query two', [], [], session);
+
+    expect(ctx1.messages[0].content).toBe(ctx2.messages[0].content);
+    expect(ctx1.messages[0].content).not.toContain('MEMORY-');
+    expect(ctx1.messages.at(-1)!.content).toContain('MEMORY-ONE');
+    expect(ctx2.messages.at(-1)!.content).toContain('MEMORY-TWO');
   });
 
   it('自动压缩成功时替换消息', async () => {

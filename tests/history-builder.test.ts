@@ -231,4 +231,15 @@ describe('buildHistoryMessages — 历史消息构建', () => {
     const assistant = out.find((m) => m.role === 'assistant')!;
     expect((assistant as { thinking?: string }).thinking).toBe('推理过程');
   });
+
+  it('默认历史上限提高，减少长会话前缀滑动', () => {
+    const msgs: ChatMessage[] = [];
+    for (let i = 0; i < 25; i++) {
+      msgs.push(userMsg(`u${i}`), assistantMsg(`a${i}`));
+    }
+    msgs.push(userMsg('当前轮'));
+    const out = buildHistoryMessages(msgs);
+    expect(out.some((m) => m.content === 'u0')).toBe(true);
+    expect(out.length).toBe(50);
+  });
 });

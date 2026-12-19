@@ -392,6 +392,15 @@ describe('refreshMCPTools', () => {
     expect(names.filter((n) => n === 'read_file')).toHaveLength(1);
   });
 
+  it('MCP 工具按名称稳定排序以保持工具前缀缓存', async () => {
+    hoisted.getMCPToolDefinitions.mockResolvedValue([mcpDef('mcp_z__tool'), mcpDef('mcp_a__tool')]);
+    await refreshMCPTools();
+    const mcpNames = getEnabledToolDefinitions()
+      .map((t) => t.function.name)
+      .filter((n) => n.startsWith('mcp_'));
+    expect(mcpNames).toEqual(['mcp_a__tool', 'mcp_z__tool']);
+  });
+
   it('获取失败时清空 MCP 缓存', async () => {
     hoisted.getMCPToolDefinitions.mockResolvedValue([mcpDef('mcp_srv__echo')]);
     await refreshMCPTools();
