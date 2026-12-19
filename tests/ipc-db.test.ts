@@ -31,6 +31,7 @@ const hoisted = vi.hoisted(() => ({
     getAllToolAudits: vi.fn(() => []),
     getAllMemoryEmbeddings: vi.fn(() => []),
     saveMemoryEmbedding: vi.fn(),
+    deleteMemoryEmbeddings: vi.fn(),
     clearMemoryEmbeddings: vi.fn(),
   },
 }));
@@ -198,6 +199,8 @@ describe('IPC db', () => {
     await expect(invoke('db:getAllToolAudits')).resolves.toEqual({ success: true, audits: [] });
     await expect(invoke('db:getMemoryEmbeddings', 'nomic')).resolves.toEqual([]);
     await expect(invoke('db:saveMemoryEmbedding', 'e1', 'nomic', [1, 2])).resolves.toEqual({ success: true });
+    await expect(invoke('db:deleteMemoryEmbeddings', ['e1', 'e2'])).resolves.toEqual({ success: true });
+    expect(hoisted.db.deleteMemoryEmbeddings).toHaveBeenCalledWith(['e1', 'e2']);
     await expect(invoke('db:clearMemoryEmbeddings')).resolves.toEqual({ success: true });
   });
 
@@ -207,6 +210,16 @@ describe('IPC db', () => {
     await expect(invoke('db:getAllToolAudits', 0)).resolves.toMatchObject({ success: false });
     await expect(invoke('db:saveMemoryEmbedding', '', 'm', [1])).resolves.toMatchObject({ success: false });
     await expect(invoke('db:saveMemoryEmbedding', 'e', 'm', [])).resolves.toMatchObject({ success: false });
+    await expect(invoke('db:deleteMemoryEmbeddings', [])).resolves.toMatchObject({ success: false });
+    await expect(invoke('db:deleteMemoryEmbeddings', [''])).resolves.toMatchObject({ success: false });
+    await expect(invoke('db:deleteMemoryEmbeddings', 'e1')).resolves.toMatchObject({ success: false });
+    hoisted.db.deleteMemoryEmbeddings.mockImplementationOnce(() => {
+      throw new Error('delete failed');
+    });
+    await expect(invoke('db:deleteMemoryEmbeddings', ['e1'])).resolves.toEqual({
+      success: false,
+      error: 'delete failed',
+    });
   });
 
   it('数据库异常被捕获为错误返回', async () => {

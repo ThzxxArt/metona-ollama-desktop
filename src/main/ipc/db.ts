@@ -34,6 +34,7 @@ import {
   getAllToolAudits,
   getAllMemoryEmbeddings,
   saveMemoryEmbedding,
+  deleteMemoryEmbeddings,
   clearMemoryEmbeddings,
 } from '../db/sqlite.js';
 import type { ExportData, MessageRow, SessionRow, TraceRow } from '../db/sqlite.js';
@@ -329,6 +330,15 @@ export function registerDbIPC(): void {
       const model = parseArgs(z.string().min(1).max(512), rawModel);
       const vector = parseArgs(memoryVectorSchema, rawVector);
       saveMemoryEmbedding(entryId, model, vector);
+      return { success: true };
+    } catch (err) {
+      return { success: false, error: (err as Error).message };
+    }
+  });
+  handleTrusted('db:deleteMemoryEmbeddings', (_, rawEntryIds: unknown) => {
+    try {
+      const entryIds = parseArgs(z.array(idSchema).min(1).max(1000), rawEntryIds);
+      deleteMemoryEmbeddings(entryIds);
       return { success: true };
     } catch (err) {
       return { success: false, error: (err as Error).message };

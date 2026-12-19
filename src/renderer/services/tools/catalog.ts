@@ -449,7 +449,7 @@ TIP: Use update to change type/content/importance/tags/pinned without deleting t
               'Which operation to perform. Note: "add" requires "type"+"content", "replace" requires "old_text"+"new_content", "update" requires "id" or "old_text" plus at least one changed field, "remove" requires "old_text", "remove_batch" requires "old_texts" (array), "search" requires "query".',
           },
           query: { type: 'string', description: '[search REQUIRED] Keywords to search for.' },
-          limit: { type: 'integer', description: '[search] Max results. Default: 8.' },
+          limit: { type: 'integer', description: '[search] Max results (1-50). Default: 8.' },
           id: { type: 'string', description: '[update] Exact memory ID (mem_YYYYMMDD_NNN).' },
           type: {
             type: 'string',

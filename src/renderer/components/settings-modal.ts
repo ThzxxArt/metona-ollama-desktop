@@ -373,7 +373,7 @@ export function initSettingsModal(): void {
           window.dispatchEvent(new CustomEvent('workspaceDirChanged', { detail: { dir: result.dir } }));
           // ── 初始化新工作空间的 MEMORY.md ──
           import('../services/memory-service.js').then(({ initMemoryFile }) => {
-            initMemoryFile().catch(() => {});
+            initMemoryFile({ resetEmbeddings: true }).catch(() => {});
           });
           return;
         }

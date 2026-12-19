@@ -43,7 +43,7 @@
 - **Configurable max output tokens**: default 4096, range 256–131072; mapped to Ollama `num_predict`, OpenAI-compatible `max_tokens` (falling back to `max_completion_tokens` only when the server explicitly requires it), and Anthropic-compatible `max_tokens`.
 - **Remote model unloading**: self-hosted remote unloads on new session/exit by default; Ollama Cloud is skipped; manual unload is available.
 - **Ollama 0.40 features**: `done_reason` truncation notice, cached-token metrics, cloud badges, Think levels, structured outputs.
-- **Memory System 2.0**: CJK bigram + keyword/IDF + tags/fuzzy + embedding cosine hybrid retrieval; token-budgeted context injection; idempotent TTL decay with pinning; session-fingerprinted auto-extraction; a management panel with search/filter/sort/edit/pin; shared format validation and atomic main-process writes.
+- **Memory System 2.0**: CJK bigram + keyword/IDF + tags/fuzzy + embedding cosine hybrid retrieval with per-entry embedding invalidation and up to 4 concurrent missing-vector generations; token-budgeted context injection; idempotent TTL decay with pinning; session-fingerprinted auto-extraction; a management panel with search/filter/sort/edit/pin/tag-aware add; shared format validation and atomic main-process writes.
 - **`.metona` v3 backups**: optional password with PBKDF2 + AES-256-GCM. v1/v2 backups are rejected.
 - **Read aloud**: Web Speech API, with an Ollama speech adapter reserved.
 - **Update check**: async GitHub Release check; notification only, no silent install.
@@ -156,6 +156,8 @@
 > **0.19.0** is the Memory System 2.0 major update: shared MEMORY.md format validation with atomic main-process writes, CJK bigram/IDF/tag/fuzzy + embedding hybrid retrieval, token-budgeted prompt injection, idempotent TTL decay and pinning, a searchable/filterable/editable memory panel, a memory-tool `update` action, session-fingerprinted extraction dedupe, and memory lifecycle settings. It keeps 0.18.x settings and legacy MEMORY.md compatibility, so it upgrades in place from 0.18.51.
 >
 > **0.19.1** hardens Memory System 2.0: blank queries no longer call embeddings, extraction ignores null/non-object entries without dropping valid ones, query matches keep result slots when many global memories exist, same-batch memory mutations are no longer deduplicated, editing old entries no longer reapplies historical TTL decay, BOM/CRLF MEMORY.md files are accepted without data loss, unsafe tag separators are sanitized, cancelling the memory-panel importance prompt no longer adds the entry, and imported memory settings refresh UI/state. Same-millisecond MEMORY.md backups get unique paths. Upgrades in place from 0.19.0.
+>
+> **0.19.2** optimizes and hardens Memory System 2.0: embedding caches are now invalidated per entry (adding entries or non-content updates keep vectors; content edits, removals and TTL evictions delete only affected IDs) and missing vectors generate with up to 4 concurrent `/api/embed` calls. Workspace switches and backup restores clear the global embedding cache to prevent stale vectors across workspaces or reused IDs. Rules/preferences pinned entries beyond the top-10 auto-injection are keyword-searchable, tags are security-scanned and consistently fall back to `untagged`, the memory panel add dialog accepts tags, memory-tool search limit is clamped to 1-50, and a batch `db:deleteMemoryEmbeddings` IPC is available. Upgrades in place from 0.19.1.
 
 ## Screenshots
 
@@ -179,11 +181,11 @@ Get the latest packages from [Releases](https://github.com/ThzxxArt/metona-ollam
 
 | Platform | Artifact | Notes |
 |---|---|---|
-| Windows x64 | `Metona.Ollama.Setup.v0.19.1.exe` | NSIS; unsigned, SmartScreen may warn |
-| Linux x64 | `Metona.Ollama.v0.19.1-x86_64.AppImage` | Portable; `chmod +x` then run |
-| Linux x64 | `metona-ollama_0.19.1_amd64.deb` | Debian / Ubuntu |
-| macOS x64 | `Metona.Ollama.v0.19.1-mac-x64.zip` | Unsigned, not notarized |
-| macOS arm64 | `Metona.Ollama.v0.19.1-mac-arm64.zip` | Apple Silicon |
+| Windows x64 | `Metona.Ollama.Setup.v0.19.2.exe` | NSIS; unsigned, SmartScreen may warn |
+| Linux x64 | `Metona.Ollama.v0.19.2-x86_64.AppImage` | Portable; `chmod +x` then run |
+| Linux x64 | `metona-ollama_0.19.2_amd64.deb` | Debian / Ubuntu |
+| macOS x64 | `Metona.Ollama.v0.19.2-mac-x64.zip` | Unsigned, not notarized |
+| macOS arm64 | `Metona.Ollama.v0.19.2-mac-arm64.zip` | Apple Silicon |
 
 Each release includes `SHA256SUMS.txt`. On macOS, if Gatekeeper blocks the app:
 
@@ -347,8 +349,8 @@ Stack: Electron 45 · TypeScript 6.0 · Vite 8 · Vitest 5 · `node:sqlite` · z
 ## Release
 
 ```bash
-git tag v0.19.1
-git push origin v0.19.1
+git tag v0.19.2
+git push origin v0.19.2
 ```
 
 GitHub Actions builds Windows / Linux / macOS artifacts, writes `SHA256SUMS.txt`, and creates the release.

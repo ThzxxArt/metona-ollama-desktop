@@ -184,7 +184,9 @@ export async function executeTool(toolName: string, args: Record<string, unknown
           // 旧实现 0=不限，模型省略参数会返回全部记忆撑爆上下文
           const rawLimit = args.limit as number | undefined;
           const limit =
-            typeof rawLimit === 'number' && Number.isFinite(rawLimit) && rawLimit > 0 ? Math.floor(rawLimit) : 8;
+            typeof rawLimit === 'number' && Number.isFinite(rawLimit) && rawLimit > 0
+              ? Math.min(50, Math.floor(rawLimit))
+              : 8;
           if (typeof query !== 'string' || !query.trim()) return { success: false, error: '缺少 query 参数' };
           const results = await search(query, limit);
           logToolResult('memory', true, `${results.length} 条结果`);

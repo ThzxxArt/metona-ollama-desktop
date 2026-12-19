@@ -241,8 +241,9 @@ export function getMemoryStats(entries: MemoryEntry[]): MemoryStats {
     importanceSum += entry.importance;
     if (entry.pinned) pinned++;
     if ((entry.accessCount || 0) > 0) accessed++;
-    contentLength += (entry.content || '').length + entry.tags.length * 8 + 32;
-    for (const tag of entry.tags) {
+    const tags = Array.isArray(entry.tags) ? entry.tags : [];
+    contentLength += (entry.content || '').length + tags.length * 8 + 32;
+    for (const tag of tags) {
       tagCounts.set(tag, (tagCounts.get(tag) || 0) + 1);
     }
   }

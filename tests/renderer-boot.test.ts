@@ -132,6 +132,7 @@ function makeBridge() {
       getAllToolAudits: async () => ({ success: true, audits: [] }),
       getMemoryEmbeddings: async () => [],
       saveMemoryEmbedding: asyncNoop,
+      deleteMemoryEmbeddings: asyncNoop,
       clearMemoryEmbeddings: asyncNoop,
     },
     workspace: {

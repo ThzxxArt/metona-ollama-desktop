@@ -246,6 +246,8 @@ describe('memory 工具', () => {
     expect(r).toMatchObject({ success: true, action: 'search', total: 1 });
     await executeTool('memory', { action: 'search', query: 'x', limit: '3.9' });
     expect(hoisted.search).toHaveBeenLastCalledWith('x', 3);
+    await executeTool('memory', { action: 'search', query: 'x', limit: 999 });
+    expect(hoisted.search).toHaveBeenLastCalledWith('x', 50);
   });
 
   it('add 校验内容并钳制 importance', async () => {

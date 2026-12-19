@@ -248,6 +248,7 @@ describe('preload: 顶层与领域 invoke 通道', () => {
       'm',
       [0.1, 0.2],
     );
+    await expectChannel(() => api.db.deleteMemoryEmbeddings(['e1']), 'db:deleteMemoryEmbeddings', ['e1']);
     await expectChannel(() => api.db.clearMemoryEmbeddings(), 'db:clearMemoryEmbeddings');
   });
 

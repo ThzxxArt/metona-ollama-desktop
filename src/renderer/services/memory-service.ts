@@ -145,6 +145,21 @@ function scanMemorySecurity(content: string): { safe: boolean; reason: string } 
   return { safe: true, reason: '' };
 }
 
+const FALLBACK_TAG = 'untagged';
+
+/** 统一解析条目标签：优先显式标签，否则从正文自动提取，最终至少保留 untagged，保证缓存与磁盘一致。 */
+function resolveEntryTags(tags: string[] | undefined, content: string, maxCount = 5): string[] {
+  const explicit = sanitizeTags(tags || [], maxCount);
+  if (explicit.length > 0) return explicit;
+  const extracted = extractTags(content);
+  return extracted.length > 0 ? extracted : [FALLBACK_TAG];
+}
+
+function isFallbackOnlyTags(tags: string[] | undefined): boolean {
+  if (!Array.isArray(tags) || tags.length === 0) return true;
+  return tags.length === 1 && tags[0] === FALLBACK_TAG;
+}
+
 // ═══════════════════════════════════════════════════════════════
 // IPC 通信 — 通过专用通道访问 MEMORY.md
 // ═══════════════════════════════════════════════════════════════
@@ -236,8 +251,59 @@ function scheduleHitsFlush(): void {
   }, HITS_FLUSH_INTERVAL);
 }
 
-/** 写入条目（同步更新缓存） */
-async function persistEntries(entries: MemoryEntry[], reason?: string): Promise<void> {
+interface EmbeddingInvalidation {
+  /** 清空全部向量缓存（clearAll / 恢复备份等场景）。 */
+  clearAll?: boolean;
+  /** 仅删除指定条目的向量缓存（内容变更/删除/TTL 淘汰等场景）。 */
+  deleteIds?: string[];
+}
+
+/** 按需清理 embedding 缓存；不涉及正文变化时保留其他向量，避免重复生成全部 embedding。 */
+async function applyEmbeddingInvalidation(options: EmbeddingInvalidation): Promise<void> {
+  const clearAll = options.clearAll === true;
+  const deleteIds = [...new Set((options.deleteIds || []).filter((id) => typeof id === 'string' && id.length > 0))];
+  if (!clearAll && deleteIds.length === 0) return;
+
+  // 递增 epoch 可阻止并发中的旧语义检索在清理完成后又把旧向量写回缓存。
+  _embeddingEpoch++;
+  const fallbackClearAll = async (): Promise<void> => {
+    const pendingClear = window.metonaDesktop?.db?.clearMemoryEmbeddings?.();
+    if (pendingClear) await pendingClear;
+  };
+  try {
+    const db = window.metonaDesktop?.db;
+    if (!db) return;
+    if (clearAll) {
+      await fallbackClearAll();
+      return;
+    }
+    if (typeof db.deleteMemoryEmbeddings === 'function') {
+      const result = await db.deleteMemoryEmbeddings(deleteIds);
+      if (result?.success !== false) return;
+    }
+    // 兼容旧 bridge 或按 ID 删除失败：退回清空全部缓存，保证不会读到旧向量。
+    await fallbackClearAll();
+  } catch {
+    try {
+      // 按 ID 删除抛错时仍然尽量清空全部缓存；清理失败不影响记忆写入。
+      if (!clearAll) await fallbackClearAll();
+    } catch {
+      /* 缓存清理失败不影响记忆写入 */
+    }
+  }
+}
+
+/** 清空全部记忆 embedding 缓存（工作空间切换/备份恢复/初始化重建时调用）。 */
+export async function clearMemoryEmbeddingCache(): Promise<void> {
+  await applyEmbeddingInvalidation({ clearAll: true });
+}
+
+/** 写入条目（同步更新缓存），默认清空全部 embedding 缓存；可按需只删除变更条目。 */
+async function persistEntries(
+  entries: MemoryEntry[],
+  reason?: string,
+  embeddingChange: EmbeddingInvalidation = { clearAll: true },
+): Promise<void> {
   const fileContent = entries.length > 0 ? serializeMemoryMd(entries) : '';
   try {
     await writeMemoryFile(fileContent, reason);
@@ -247,15 +313,7 @@ async function persistEntries(entries: MemoryEntry[], reason?: string): Promise<
     throw err;
   }
   _entriesCache = entries;
-  // 记忆内容变化后，旧的 embedding 向量不再对应当前文本，必须失效。
-  // 递增 epoch 可阻止并发中的旧语义检索在清理完成后又把旧向量写回缓存。
-  _embeddingEpoch++;
-  try {
-    const pendingClear = window.metonaDesktop?.db?.clearMemoryEmbeddings?.();
-    if (pendingClear) await pendingClear;
-  } catch {
-    /* 缓存清理失败不影响记忆写入 */
-  }
+  await applyEmbeddingInvalidation(embeddingChange);
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -333,24 +391,36 @@ async function semanticScores(
   const vectors = new Map(cached.map((r) => [r.entry_id, r.vector]));
 
   const scores = new Map<string, number>();
-  let generated = 0;
+  const missing: MemoryEntry[] = [];
   for (const entry of entries) {
-    let vector = vectors.get(entry.id);
-    if (!vector && generated < 50) {
+    if (!vectors.has(entry.id) && missing.length < 50) missing.push(entry);
+  }
+
+  // 并发生成缺失向量（上限 4），避免 50 条串行 /api/embed 拖慢语义检索并触发工具超时。
+  let nextIndex = 0;
+  const worker = async (): Promise<void> => {
+    while (nextIndex < missing.length) {
+      const entry = missing[nextIndex++];
       try {
         const result = await api.embed(model, entry.content);
-        vector = result.embedding || result.embeddings?.[0] || [];
-        if (vector.length) {
-          vectors.set(entry.id, vector);
-          generated++;
-          if (embeddingEpoch === _embeddingEpoch) {
-            void bridge.db.saveMemoryEmbedding(entry.id, model, vector).catch(() => {});
-          }
+        const vector = result.embedding || result.embeddings?.[0] || [];
+        if (!vector.length) continue;
+        vectors.set(entry.id, vector);
+        if (embeddingEpoch === _embeddingEpoch) {
+          void bridge.db.saveMemoryEmbedding(entry.id, model, vector).catch(() => {});
         }
       } catch {
-        continue;
+        /* 单条 embedding 失败不影响其他条目 */
       }
     }
+  };
+  const workerCount = Math.min(4, missing.length);
+  if (workerCount > 0) {
+    await Promise.all(Array.from({ length: workerCount }, () => worker()));
+  }
+
+  for (const entry of entries) {
+    const vector = vectors.get(entry.id);
     if (vector?.length) {
       scores.set(entry.id, cosineSimilarity(queryVector, vector));
     }
@@ -456,8 +526,11 @@ export async function addEntry(
       throw new Error(`记忆内容被安全规则拦截: ${securityCheck.reason}`);
     }
 
-    let finalTags = sanitizeTags(tags, 5);
-    if (finalTags.length === 0) finalTags = extractTags(trimmedContent);
+    const finalTags = resolveEntryTags(tags, trimmedContent, 5);
+    const tagSecurity = scanMemorySecurity(finalTags.join(' '));
+    if (!tagSecurity.safe) {
+      throw new Error(`记忆标签被安全规则拦截: ${tagSecurity.reason}`);
+    }
 
     let entries = await loadAllEntries();
 
@@ -510,7 +583,7 @@ export async function addEntry(
       throw new Error(`序列化后校验失败: ${validation.error}`);
     }
 
-    await persistEntries(updatedEntries, '新增记忆');
+    await persistEntries(updatedEntries, '新增记忆', {});
     logMemory(`新增: ${type}`, trimmedContent.slice(0, 60));
     return entry;
   });
@@ -561,10 +634,17 @@ export async function replaceEntry(
     }
     const now = Date.now();
     const baselineStep = getDecayBaselineStep(target, now);
+    const contentChanged = trimmedNew !== target.content;
+    const existingTags = sanitizeTags(Array.isArray(target.tags) ? target.tags : [], 5);
+    const nextTags = isFallbackOnlyTags(existingTags) ? resolveEntryTags([], trimmedNew, 5) : existingTags;
+    const tagSecurity = scanMemorySecurity(nextTags.join(' '));
+    if (!tagSecurity.safe) {
+      return { success: false, message: `记忆标签被安全规则拦截: ${tagSecurity.reason}` };
+    }
     const updatedTarget: MemoryEntry = {
       ...target,
       content: trimmedNew,
-      tags: target.tags.length === 0 ? extractTags(trimmedNew) : sanitizeTags(target.tags, 5),
+      tags: nextTags,
       updatedAt: now,
       ...(baselineStep > 0 ? { decayStep: baselineStep } : { decayStep: undefined }),
     };
@@ -576,7 +656,7 @@ export async function replaceEntry(
       return { success: false, message: `序列化后校验失败: ${validation.error}` };
     }
 
-    await persistEntries(updatedEntries, '替换记忆');
+    await persistEntries(updatedEntries, '替换记忆', contentChanged ? { deleteIds: [target.id] } : {});
     logMemory('替换记忆', `${target.id}: ${oldText.slice(0, 30)} → ${trimmedNew.slice(0, 30)}`);
     return { success: true, message: `已替换记忆: ${target.id}` };
   });
@@ -595,6 +675,7 @@ async function applyEntryPatch(
   const updated: MemoryEntry = { ...target };
   let changed = false;
   let decayRelevantChange = false;
+  let contentChanged = false;
 
   if (patch.type !== undefined) {
     if (!VALID_TYPES.includes(patch.type)) {
@@ -623,6 +704,7 @@ async function applyEntryPatch(
         return { success: false, message: '新内容与已有记忆重复，未执行更新' };
       }
       updated.content = trimmed;
+      contentChanged = true;
       decayRelevantChange = true;
       changed = true;
     }
@@ -640,10 +722,19 @@ async function applyEntryPatch(
 
   if (patch.tags !== undefined) {
     const nextTags = sanitizeTags(patch.tags, 5);
-    const finalTags = nextTags.length > 0 ? nextTags : extractTags(updated.content);
+    const finalTags = nextTags.length > 0 ? nextTags : resolveEntryTags([], updated.content, 5);
+    const tagSecurity = scanMemorySecurity(finalTags.join(' '));
+    if (!tagSecurity.safe) {
+      return { success: false, message: `记忆标签被安全规则拦截: ${tagSecurity.reason}` };
+    }
     if (JSON.stringify(finalTags) !== JSON.stringify(updated.tags)) {
       updated.tags = finalTags;
       changed = true;
+    }
+  } else if (contentChanged && isFallbackOnlyTags(updated.tags)) {
+    const refreshedTags = resolveEntryTags([], updated.content, 5);
+    if (JSON.stringify(refreshedTags) !== JSON.stringify(updated.tags)) {
+      updated.tags = refreshedTags;
     }
   }
 
@@ -673,7 +764,7 @@ async function applyEntryPatch(
   if (!validation.valid) {
     return { success: false, message: `序列化后校验失败: ${validation.error}` };
   }
-  await persistEntries(updatedEntries, reason);
+  await persistEntries(updatedEntries, reason, contentChanged ? { deleteIds: [target.id] } : {});
   logMemory(reason, `${target.id}: 更新字段 ${Object.keys(patch).join(', ')}`);
   return { success: true, message: `已更新记忆: ${target.id}`, entry: updated };
 }
@@ -743,7 +834,7 @@ export async function removeEntry(oldText: string): Promise<{ success: boolean; 
     }
 
     const newEntries = entries.filter((e) => e.id !== matches[0].id);
-    await persistEntries(newEntries, '删除记忆');
+    await persistEntries(newEntries, '删除记忆', { deleteIds: [matches[0].id] });
 
     logMemory('删除记忆', `${matches[0].id}: ${oldText.slice(0, 50)}`);
     return { success: true, message: `已删除记忆: ${matches[0].id}` };
@@ -812,7 +903,7 @@ export async function removeEntries(oldTexts: string[]): Promise<{
     }
 
     const newEntries = entries.filter((e) => !idsToDelete.has(e.id));
-    await persistEntries(newEntries, '批量删除记忆');
+    await persistEntries(newEntries, '批量删除记忆', { deleteIds: [...idsToDelete] });
 
     logMemory('批量删除', `删除 ${deleted} 条, 失败 ${failed} 条`);
     return {
@@ -834,7 +925,7 @@ export async function removeEntryById(id: string): Promise<{ success: boolean; m
       return { success: false, message: `记忆 ${id} 不存在` };
     }
     const newEntries = entries.filter((e) => e.id !== id);
-    await persistEntries(newEntries, '删除记忆');
+    await persistEntries(newEntries, '删除记忆', { deleteIds: [id] });
     logMemory('删除记忆', `${id}: ${target.content.slice(0, 50)}`);
     return { success: true, message: `已删除记忆: ${id}` };
   });
@@ -843,7 +934,7 @@ export async function removeEntryById(id: string): Promise<{ success: boolean; m
 /** 清空所有记忆（M8: 使用写入锁串行化） */
 export async function clearAll(): Promise<void> {
   return withWriteLock(async () => {
-    await persistEntries([], '清空全部记忆');
+    await persistEntries([], '清空全部记忆', { clearAll: true });
     _extractionSignatures.clear();
     logMemory('清空', '所有记忆已删除');
   });
@@ -877,9 +968,13 @@ async function maybeRunTTLDecay(): Promise<void> {
       const entries = await loadAllEntries();
       if (entries.length === 0) return;
 
+      const beforeIds = entries.map((entry) => entry.id);
       const { decayed, removed, changed } = applyTTLDecay(entries);
       if (changed) {
-        await persistEntries(decayed, 'TTL 衰减清理');
+        const remainingIds = new Set(decayed.map((entry) => entry.id));
+        const removedIds = beforeIds.filter((id) => !remainingIds.has(id));
+        // 仅清理被移除条目的向量；单纯的 importance/decayStep 变化不影响正文 embedding。
+        await persistEntries(decayed, 'TTL 衰减清理', { deleteIds: removedIds });
         logMemory('TTL 衰减', `已持久化: 移除 ${removed} 条，剩余 ${decayed.length} 条`);
       }
     });
@@ -1182,7 +1277,12 @@ export async function extractAndSaveMemories(
  * - 文件存在但格式不符合 → 备份为 .bak-<ts>，然后创建空模板
  * - 文件存在且格式正确 → 不做任何操作
  */
-export async function initMemoryFile(): Promise<{
+export interface InitMemoryOptions {
+  /** 工作空间切换：清空全局 memory_embeddings 缓存，避免不同工作空间相同条目 ID 命中旧向量。 */
+  resetEmbeddings?: boolean;
+}
+
+export async function initMemoryFile(options: InitMemoryOptions = {}): Promise<{
   action: string;
   existed: boolean;
   valid: boolean;
@@ -1197,6 +1297,11 @@ export async function initMemoryFile(): Promise<{
   try {
     // 工作空间切换会调用 initMemoryFile；先同步丢弃旧工作空间缓存，避免初始化期间读到旧条目并写回新工作空间。
     invalidateMemoryCache();
+    let embeddingsCleared = false;
+    if (options.resetEmbeddings) {
+      await clearMemoryEmbeddingCache();
+      embeddingsCleared = true;
+    }
     const result = await bridge.memoryAccess.init();
     if (!result.success) {
       logWarn('MEMORY.md 初始化失败', result.error || '未知错误');
@@ -1204,6 +1309,10 @@ export async function initMemoryFile(): Promise<{
     }
 
     invalidateMemoryCache();
+    if (result.action === 'recreated' && !embeddingsCleared) {
+      // 文件被重建为空模板，旧条目 ID 对应的向量不再可信。
+      await clearMemoryEmbeddingCache();
+    }
     switch (result.action) {
       case 'created':
         logInfo('🧠 MEMORY.md 已创建（文件不存在，自动初始化）');

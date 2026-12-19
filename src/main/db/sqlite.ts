@@ -778,6 +778,14 @@ export function deleteMemoryEmbedding(entryId: string): void {
   runExec(getDb(), 'DELETE FROM memory_embeddings WHERE entry_id = ?', [entryId]);
 }
 
+/** 批量清理指定记忆条目的 embedding 缓存（内容变更/删除时避免整表清空）。 */
+export function deleteMemoryEmbeddings(entryIds: string[]): void {
+  const unique = [...new Set(entryIds.filter((id) => typeof id === 'string' && id.length > 0))];
+  if (unique.length === 0) return;
+  const stmt = prepared(getDb(), 'DELETE FROM memory_embeddings WHERE entry_id = ?');
+  for (const id of unique) stmt.run(id);
+}
+
 export function clearMemoryEmbeddings(): void {
   getDb().exec('DELETE FROM memory_embeddings');
 }

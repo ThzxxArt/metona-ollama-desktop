@@ -60,13 +60,9 @@ const ollama: OllamaBridgeAPI = {
   setConfig: (patch: Partial<OllamaConnectionSettings>): Promise<OllamaConnectionView> =>
     ipcRenderer.invoke('ollama:config:set', patch),
   setApiKey: (key: string, provider?: LlmProvider) =>
-    provider
-      ? ipcRenderer.invoke('ollama:key:set', key, provider)
-      : ipcRenderer.invoke('ollama:key:set', key),
+    provider ? ipcRenderer.invoke('ollama:key:set', key, provider) : ipcRenderer.invoke('ollama:key:set', key),
   clearApiKey: (provider?: LlmProvider) =>
-    provider
-      ? ipcRenderer.invoke('ollama:key:clear', provider)
-      : ipcRenderer.invoke('ollama:key:clear'),
+    provider ? ipcRenderer.invoke('ollama:key:clear', provider) : ipcRenderer.invoke('ollama:key:clear'),
   setSearxngKey: (key: string) => ipcRenderer.invoke('searxng:key:set', key),
   clearSearxngKey: () => ipcRenderer.invoke('searxng:key:clear'),
   hasSearxngKey: () => ipcRenderer.invoke('searxng:key:status'),
@@ -222,6 +218,7 @@ contextBridge.exposeInMainWorld('metonaDesktop', {
     getMemoryEmbeddings: (model: string) => ipcRenderer.invoke('db:getMemoryEmbeddings', model),
     saveMemoryEmbedding: (entryId: string, model: string, vector: number[]) =>
       ipcRenderer.invoke('db:saveMemoryEmbedding', entryId, model, vector),
+    deleteMemoryEmbeddings: (entryIds: string[]) => ipcRenderer.invoke('db:deleteMemoryEmbeddings', entryIds),
     clearMemoryEmbeddings: () => ipcRenderer.invoke('db:clearMemoryEmbeddings'),
   },
   workspace: {

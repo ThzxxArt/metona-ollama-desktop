@@ -36,18 +36,18 @@ export function tokenizeMemoryText(text: string): string[] {
   return [...new Set(tokens)];
 }
 
-/** 文档分词（用于模糊匹配：按标点/空白切分，保留完整片段）。 */
+/** 文档分词（用于模糊匹配：按标点/空白切分，保留完整片段，去重减少重复编辑距离计算）。 */
 function documentTokens(lowerText: string): string[] {
-  const tokens: string[] = [];
+  const tokens = new Set<string>();
   for (const part of lowerText.split(SPLIT_RE)) {
     if (!part) continue;
-    tokens.push(part);
+    tokens.add(part);
     const latinWords = part.match(LATIN_WORD_RE) || [];
     for (const word of latinWords) {
-      if (word !== part) tokens.push(word);
+      if (word !== part) tokens.add(word);
     }
   }
-  return tokens;
+  return [...tokens];
 }
 
 /** R101: 计算词项的 IDF 权重（内容 + 标签）。 */
@@ -131,9 +131,8 @@ export function searchMemory(
   const scored: MemorySearchResult[] = [];
 
   for (const entry of entries) {
-    if (alwaysIds.has(entry.id) || entry.type === 'rule' || entry.type === 'preference' || entry.pinned) {
-      continue;
-    }
+    // 已进入全局注入 Top10 的条目直接保留；其余 rule/preference/pinned 仍可被关键词命中（0.19.2）。
+    if (alwaysIds.has(entry.id)) continue;
 
     let score = 0;
     const contentLower = entry.content.toLowerCase();
@@ -148,7 +147,7 @@ export function searchMemory(
         if (tag.includes(word)) {
           score += 15 * (idfMap.get(word) || 1);
         }
-        if (word.length <= 10 && tag.length <= 15 && fuzzyMatch(word, tag, 1)) {
+        if (word.length >= 2 && word.length <= 10 && tag.length <= 15 && fuzzyMatch(word, tag, 1)) {
           score += 8;
         }
       }
@@ -159,7 +158,7 @@ export function searchMemory(
       if (contentLower.includes(word)) {
         score += 10 * (idfMap.get(word) || 1);
       }
-      if (word.length <= 10) {
+      if (word.length >= 2 && word.length <= 10) {
         for (const cw of contentWords) {
           if (cw.length <= 12 && fuzzyMatch(word, cw, 1)) {
             score += 5;
@@ -283,7 +282,13 @@ export function formatMemoryContext(memories: MemorySearchResult[], options: For
   if (memories.length === 0) return '';
   const maxPerType = Math.max(1, options.maxPerType ?? 5);
   const grouped: Record<string, MemorySearchResult[]> = {};
+  const seenIds = new Set<string>();
   for (const memory of memories) {
+    if (!memory || !memory.content || !String(memory.content).trim()) continue;
+    if (memory.id) {
+      if (seenIds.has(memory.id)) continue;
+      seenIds.add(memory.id);
+    }
     if (!grouped[memory.type]) grouped[memory.type] = [];
     grouped[memory.type].push(memory);
   }

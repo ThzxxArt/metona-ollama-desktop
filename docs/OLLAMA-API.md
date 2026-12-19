@@ -1,6 +1,6 @@
-# Ollama API 参考（0.19.1 / Ollama 0.40.16）
+# Ollama API 参考（0.19.2 / Ollama 0.40.16）
 
-> 适用版本：Metona Ollama Desktop 0.19.1  
+> 适用版本：Metona Ollama Desktop 0.19.2  
 > Ollama 基线：**v0.40.16（2026-11-09）**  
 > 官方文档：<https://docs.ollama.com/api>  
 > 认证文档：<https://docs.ollama.com/api/authentication>
@@ -204,6 +204,7 @@ Metona 用于混合记忆检索（0.19 Memory v2）：
 - 开启后叠加 embedding 余弦相似度，向量缓存到 SQLite `memory_embeddings`。
 - 无 embedding 模型或调用失败时自动回退关键词；语义检索失败不影响主流程。
 - 0.19.1：空白查询直接返回且不请求 `/api/embed`；搜索结果受 `limit` 限制时至少为查询命中保留一半名额；内容写入会等待 embedding 缓存清理并阻止并发旧向量写回。
+- 0.19.2：embedding 缓存按条目增量删除，仅正文变化/删除/TTL 淘汰的条目需要重新生成；缺失向量最多 4 路并发调用 `/api/embed`（单条失败不影响其他条目）；备份恢复与工作空间切换清空全局向量缓存。
 
 ---
 

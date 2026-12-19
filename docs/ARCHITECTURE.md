@@ -1,4 +1,4 @@
-# 架构说明（0.19.1）
+# 架构说明（0.19.2）
 
 ## 1. 分层
 
@@ -133,6 +133,7 @@ INIT → THINKING → PARSING → EXECUTING → OBSERVING
   - 自动提取按会话记录对话指纹，避免同一对话重复调用 LLM；`memoryAutoExtract` / `memoryTTLEnabled` 可在设置中开关。
   - 记忆缓存按 epoch 失效：工作空间切换或备份恢复后忽略旧访问统计写回；写入串行化并清理 embedding 缓存；主 Agent 记忆写操作不命中工具缓存并在成功后清理 memory 工具缓存。
   - 0.19.1 深度修复：`parseMemoryMd` / `validateMemoryMd` / `serializeMemoryMd` 统一处理 UTF-8 BOM 与 CRLF；严格校验拒绝条目外杂散内容；序列化清洗标签中的 `|`、`,`、控制字符并裁剪数量/长度；`searchMemory` 在 `limit` 下为查询命中至少保留一半名额，且 `search()` 对空白查询直接返回空；TTL 编辑后进行衰减基线刷新避免历史步数重复扣减；自动提取跳过 `null`/非对象条目并按会话指纹去重、受 `memoryAutoExtract` 服务层开关约束；`memory:init` 在开始初始化前同步丢弃旧缓存，`writeMemoryFromBackup` 写入前后均失效缓存并清访问统计写回；语义检索向量写回增加 embedding epoch 守卫；`memory:init`/`memory:backup` 同毫秒备份路径唯一。
+  - 0.19.2 优化与修复：embedding 缓存按条目增量失效——新增或仅 importance/tags/pinned/type 更新不清理向量，正文编辑/删除/批量删除只调用 `db:deleteMemoryEmbeddings` 删除受影响 ID，TTL 仅移除过期条目 ID，缺失按 ID 删除能力或删除失败时回退全量清理，`clearAll`/备份恢复/工作空间切换（`initMemoryFile({ resetEmbeddings: true })`）清空全局 embedding 缓存（数据库缓存无工作空间列，避免相同 ID 跨空间或恢复后旧 ID 误命中）；缺失向量最多 4 路并发调用 `/api/embed`（单条失败不影响其他条目）；第 11 条之后的 rule/preference/pinned 仍参与关键词评分；`formatMemoryContext` 按 ID 去重并跳过空白；标签参与安全扫描并统一以 `untagged` 作为空标签回退；面板添加支持标签输入；memory 工具 search limit 钳制 1-50。
 
 上下文预算（0.18.11）：
 
@@ -195,6 +196,7 @@ Harness 提示词分层（0.18.9）：
 - 非法 num_ctx 回退默认；metrics 严格 runId 归属；轨迹降级存储重建非数组；MEMORY.md 校验重复 ID 且 ID 不冲突；摘要备份恢复规范化。
 - 0.19.0 Memory v2：共享格式严格校验 + 主进程原子写入；Token 预算注入；幂等 TTL + 置顶保护；搜索/筛选/编辑/置顶记忆面板；会话去重自动提取；记忆生命周期设置；备份恢复格式校验与缓存失效。
 - 0.19.1 记忆 v2 深度修复：BOM/CRLF/条目外杂散内容格式边界、危险标签清洗、搜索命中名额保护、空白查询短路、自动提取 null/中止/开关、编辑后 TTL 基线、并发与缓存 epoch、备份路径唯一、导入设置刷新与面板失败处理。
+- 0.19.2 记忆系统优化：embedding 按条目增量失效与 4 路并发生成；工作空间切换/备份恢复清理全局向量；标签安全扫描与 untagged 回退；第 11 条之后全局记忆可搜索；面板添加标签；search limit 1-50；批量删除 embedding IPC。
 
 ## 5. 工具系统
 

@@ -41,6 +41,13 @@ function estimateListTokens(entries: MemoryEntry[]): number {
   return Math.ceil(chars / 4);
 }
 
+function parseTagsInput(value: string): string[] {
+  return value
+    .split(/[,，]/)
+    .map((tag) => tag.trim())
+    .filter(Boolean);
+}
+
 // ── 初始化 ──
 
 export function initMemoryModal(): void {
@@ -327,8 +334,17 @@ async function openAddDialog(): Promise<void> {
   if (importanceStr === null) return;
   const importance = Math.min(10, Math.max(1, parseInt(importanceStr || '5') || 5));
 
+  const tagsStr = await showPrompt({
+    title: '添加记忆',
+    message: '标签（逗号分隔，留空则自动提取）：',
+    defaultValue: '',
+    placeholder: '例如：项目, 技术栈',
+  });
+  if (tagsStr === null) return;
+  const tags = parseTagsInput(tagsStr);
+
   try {
-    await addEntry(memoryType, content.trim(), importance);
+    await addEntry(memoryType, content.trim(), importance, tags);
     await renderList();
     showToast('记忆已添加', 'success', 1500);
   } catch (err) {
@@ -383,10 +399,7 @@ async function openEditDialog(entry: MemoryEntry): Promise<void> {
     placeholder: '例如：项目, 技术栈',
   });
   if (tagsStr === null) return;
-  const tags = tagsStr
-    .split(/[,，]/)
-    .map((tag) => tag.trim())
-    .filter(Boolean);
+  const tags = parseTagsInput(tagsStr);
 
   try {
     const result = await updateEntryById(entry.id, {

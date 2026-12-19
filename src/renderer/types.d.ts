@@ -188,7 +188,9 @@ export interface MetonaDesktopAPI {
   };
   fs: {
     readFile: (filePath: string) => Promise<{ success: boolean; content?: string; name?: string; error?: string }>;
-    readFileBase64: (filePath: string) => Promise<{ success: boolean; content?: string; size?: number; name?: string; error?: string }>;
+    readFileBase64: (
+      filePath: string,
+    ) => Promise<{ success: boolean; content?: string; size?: number; name?: string; error?: string }>;
     writeFile: (filePath: string, content: string, encoding?: string) => Promise<{ success: boolean; error?: string }>;
   };
   tool: {
@@ -214,13 +216,25 @@ export interface MetonaDesktopAPI {
     getDir: () => Promise<{ dir: string; defaultDir: string }>;
     setDir: (dir: string) => Promise<{ success: boolean; dir?: string; error?: string }>;
     listDir: (dirPath?: string) => Promise<WorkspaceDirResult>;
-    readFile: (filePath: string) => Promise<{ success: boolean; content?: string; path?: string; error?: string; truncated?: boolean; lines?: number }>;
+    readFile: (
+      filePath: string,
+    ) => Promise<{
+      success: boolean;
+      content?: string;
+      path?: string;
+      error?: string;
+      truncated?: boolean;
+      lines?: number;
+    }>;
     exec: (params: { id: string; command: string; cwd?: string }) => void;
     kill: (id: string) => void;
     onOutput: (callback: (data: { id: string; type: 'stdout' | 'stderr'; data: string }) => void) => void;
     onExit: (callback: (data: { id: string; code: number | null }) => void) => void;
     /** 无超时工具命令执行，用于 AI Tool Calling 集成 */
-    execTool: (command: string, cwd?: string) => Promise<{ success: boolean; stdout: string; stderr: string; exitCode: number | null; duration: number }>;
+    execTool: (
+      command: string,
+      cwd?: string,
+    ) => Promise<{ success: boolean; stdout: string; stderr: string; exitCode: number | null; duration: number }>;
     /** AI 命令实时输出推送到工作空间终端 */
     onCmdOutput: (callback: (data: { command: string; type: 'stdout' | 'stderr'; data: string }) => void) => void;
     /** AI 命令执行完毕 */
@@ -229,16 +243,39 @@ export interface MetonaDesktopAPI {
     cmdKill: () => Promise<{ killed: boolean }>;
   };
   mcp: {
-    startServer: (config: { name: string; command: string; args: string[]; enabled: boolean; description?: string }) => Promise<{ success: boolean; error?: string }>;
+    startServer: (config: {
+      name: string;
+      command: string;
+      args: string[];
+      enabled: boolean;
+      description?: string;
+    }) => Promise<{ success: boolean; error?: string }>;
     stopServer: (name: string) => Promise<{ success: boolean }>;
     stopAll: () => Promise<{ success: boolean }>;
-    callTool: (serverName: string, toolName: string, args: Record<string, unknown>) => Promise<{ success: boolean; result?: unknown; error?: string }>;
-    getTools: () => Promise<Array<{ serverName: string; name: string; fullName: string; description: string; inputSchema: { type: string; properties?: Record<string, unknown>; required?: string[] } }>>;
+    callTool: (
+      serverName: string,
+      toolName: string,
+      args: Record<string, unknown>,
+    ) => Promise<{ success: boolean; result?: unknown; error?: string }>;
+    getTools: () => Promise<
+      Array<{
+        serverName: string;
+        name: string;
+        fullName: string;
+        description: string;
+        inputSchema: { type: string; properties?: Record<string, unknown>; required?: string[] };
+      }>
+    >;
     getStatuses: () => Promise<Array<{ name: string; running: boolean; toolCount: number }>>;
-    refreshTools: (name: string) => Promise<Array<{ name: string; description?: string; inputSchema: Record<string, unknown> }>>;
+    refreshTools: (
+      name: string,
+    ) => Promise<Array<{ name: string; description?: string; inputSchema: Record<string, unknown> }>>;
   };
   video: {
-    extractFrames: (filePath: string, options?: { maxFrames?: number; maxWidth?: number; maxSize?: number }) => Promise<{
+    extractFrames: (
+      filePath: string,
+      options?: { maxFrames?: number; maxWidth?: number; maxSize?: number },
+    ) => Promise<{
       success: boolean;
       frames?: Array<{ name: string; base64: string; timestampSeconds: number }>;
       videoInfo?: { duration: number; width: number; height: number };
@@ -250,7 +287,14 @@ export interface MetonaDesktopAPI {
   memoryAccess?: {
     read: () => Promise<{ success: boolean; content?: string; error?: string }>;
     write: (content: string, reason?: string) => Promise<{ success: boolean; error?: string }>;
-    init: () => Promise<{ success: boolean; action: string; existed: boolean; valid: boolean; backedUp?: string; error?: string }>;
+    init: () => Promise<{
+      success: boolean;
+      action: string;
+      existed: boolean;
+      valid: boolean;
+      backedUp?: string;
+      error?: string;
+    }>;
     /** 恢复前把现有 MEMORY.md 复制为 MEMORY.md.bak-<ts>（0.18.5） */
     backup?: () => Promise<{ success: boolean; existed?: boolean; path?: string; error?: string }>;
   };
@@ -367,14 +411,14 @@ export type AgentState = 'idle' | 'sending' | 'accumulating' | 'executing' | 'co
 
 /** Agent Loop 状态枚举 */
 export type LoopState =
-  | 'INIT'           // 构建系统提示词、准备上下文
-  | 'THINKING'       // 调用 LLM 流式
-  | 'PARSING'        // 解析输出（tool_calls 提取 + 文本兜底）
-  | 'EXECUTING'      // 执行工具（按批次并行）
-  | 'OBSERVING'      // 收集工具结果、格式化
-  | 'REFLECTING'     // 反思：去重检测、过早停止检测、Final Answer 检测
-  | 'COMPRESSING'    // 触发上下文压缩
-  | 'TERMINATED';    // 终止
+  | 'INIT' // 构建系统提示词、准备上下文
+  | 'THINKING' // 调用 LLM 流式
+  | 'PARSING' // 解析输出（tool_calls 提取 + 文本兜底）
+  | 'EXECUTING' // 执行工具（按批次并行）
+  | 'OBSERVING' // 收集工具结果、格式化
+  | 'REFLECTING' // 反思：去重检测、过早停止检测、Final Answer 检测
+  | 'COMPRESSING' // 触发上下文压缩
+  | 'TERMINATED'; // 终止
 
 /** Agent Loop 上下文（可序列化，支持暂停/恢复） */
 export interface LoopContext {
@@ -603,6 +647,7 @@ export interface DBAPI {
   getAllToolAudits(limit?: number): Promise<{ success: boolean; audits: unknown[]; error?: string }>;
   getMemoryEmbeddings(model: string): Promise<Array<{ entry_id: string; vector: number[] }>>;
   saveMemoryEmbedding(entryId: string, model: string, vector: number[]): Promise<{ success: boolean; error?: string }>;
+  deleteMemoryEmbeddings?(entryIds: string[]): Promise<{ success: boolean; error?: string }>;
   clearMemoryEmbeddings(): Promise<{ success: boolean; error?: string }>;
 }
 

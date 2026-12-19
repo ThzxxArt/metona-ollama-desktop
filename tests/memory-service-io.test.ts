@@ -311,12 +311,17 @@ describe('记忆服务分支补齐', () => {
     expect(searchMemory(entries, 'rust').every((r) => r.score >= 0)).toBe(true);
   });
 
-  it('searchMemory 限制全局注入数量并处理重复 ID', () => {
+  it('searchMemory 区分全局注入上限与查询命中，并处理重复 ID', () => {
     const rules = Array.from({ length: 12 }, (_, i) =>
       entry(`mem_2026010${i + 1}_001`, 'rule', `规则 ${i}`, 8, ['rule']),
     );
     const result = searchMemory([...rules, { ...rules[0], content: '重复' }], '规则');
-    expect(result.filter((r) => r.type === 'rule')).toHaveLength(10);
+    // 查询命中不受自动注入 Top10 限制；重复 ID 只返回一次
+    expect(result).toHaveLength(12);
+    expect(result.filter((r) => r.id === rules[0].id)).toHaveLength(1);
+    expect(result.some((r) => r.id === rules[11].id)).toBe(true);
+    // 无关查询仍只自动注入前 10 条全局记忆
+    expect(searchMemory(rules, '完全无关查询')).toHaveLength(10);
   });
 
   it('formatMemoryContext 分组、限流与空输入', () => {

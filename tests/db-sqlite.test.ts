@@ -41,6 +41,7 @@ import {
   getMemoryEmbedding,
   getAllMemoryEmbeddings,
   deleteMemoryEmbedding,
+  deleteMemoryEmbeddings,
   clearMemoryEmbeddings,
   flushDatabase,
 } from '../src/main/db/sqlite.js';
@@ -332,6 +333,11 @@ describe('SQLite token stats / audit / embeddings', () => {
     deleteMemoryEmbedding('e1');
     expect(getAllMemoryEmbeddings('nomic')).toHaveLength(0);
     saveMemoryEmbedding('e2', 'nomic', [1]);
+    saveMemoryEmbedding('e3', 'nomic', [1]);
+    deleteMemoryEmbeddings(['e2', 'e3', 'e2', '']);
+    expect(getAllMemoryEmbeddings('nomic')).toHaveLength(0);
+    deleteMemoryEmbeddings([]);
+    saveMemoryEmbedding('e4', 'nomic', [1]);
     clearMemoryEmbeddings();
     expect(getAllMemoryEmbeddings('nomic')).toHaveLength(0);
   });

@@ -9,7 +9,7 @@
 import type { ChatDB } from '../../db/chat-db.js';
 import type { ChatSession } from '../../types.js';
 import { validateMemoryMd } from '../../../shared/memory-format.js';
-import { invalidateMemoryCache } from '../memory-service.js';
+import { clearMemoryEmbeddingCache, invalidateMemoryCache } from '../memory-service.js';
 
 export const BACKUP_VERSION = 4;
 export const LEGACY_PAYLOAD_VERSION = 3;
@@ -445,6 +445,8 @@ export async function writeMemoryFromBackup(memory: string): Promise<void> {
   const result = await access.write(memory, '备份恢复');
   if (!result.success) throw new Error(result.error || '写入 MEMORY.md 失败');
   invalidateMemoryCache();
+  // 恢复后的 MEMORY.md 可能复用旧 ID 但内容不同，旧 embedding 向量必须全部失效。
+  await clearMemoryEmbeddingCache();
 }
 
 /** 应用主题（含 auto）；保持与设置面板一致的 data-theme / theme-color 行为 */

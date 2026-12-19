@@ -840,6 +840,7 @@ describe('settings-modal 显存/数据/工作空间/MCP', () => {
     expect(hoisted.setWorkspaceDir).toHaveBeenCalledWith('/tmp/newdir');
     expect(hoisted.toast).toHaveBeenCalledWith('工作空间目录已更新', 'success');
     expect(events).toContain('/tmp/newdir');
+    await vi.waitFor(() => expect(hoisted.initMemoryFile).toHaveBeenCalledWith({ resetEmbeddings: true }));
 
     input.dispatchEvent(new MouseEvent('dblclick'));
     expect(input.hasAttribute('readonly')).toBe(false);
@@ -1150,16 +1151,17 @@ describe('memory-modal', () => {
     expect(el('#memoryListSimple').textContent).not.toContain('旧记忆');
   });
 
-  it('添加记忆：类型/内容/重要性、取消与空内容', async () => {
+  it('添加记忆：类型/内容/重要性/标签、取消与空内容', async () => {
     hoisted.loadAllEntries.mockResolvedValue([]);
     await openMemoryModal();
     hoisted.showPrompt
       .mockResolvedValueOnce('preference')
       .mockResolvedValueOnce('  新记忆内容  ')
-      .mockResolvedValueOnce('99');
+      .mockResolvedValueOnce('99')
+      .mockResolvedValueOnce('项目, 技术');
     el('#btnAddMemoryLg').click();
     await new Promise((r) => setTimeout(r, 20));
-    expect(hoisted.addEntry).toHaveBeenCalledWith('preference', '新记忆内容', 10);
+    expect(hoisted.addEntry).toHaveBeenCalledWith('preference', '新记忆内容', 10, ['项目', '技术']);
     expect(hoisted.toast).toHaveBeenCalledWith('记忆已添加', 'success', 1500);
 
     hoisted.showPrompt.mockResolvedValueOnce(null);
@@ -1172,23 +1174,45 @@ describe('memory-modal', () => {
     await new Promise((r) => setTimeout(r, 10));
     expect(hoisted.addEntry).toHaveBeenCalledTimes(1);
 
-    hoisted.showPrompt.mockResolvedValueOnce('fact').mockResolvedValueOnce('内容').mockResolvedValueOnce('abc');
+    hoisted.showPrompt
+      .mockResolvedValueOnce('fact')
+      .mockResolvedValueOnce('内容')
+      .mockResolvedValueOnce('abc')
+      .mockResolvedValueOnce('');
     el('#btnAddMemoryLg').click();
     await new Promise((r) => setTimeout(r, 20));
-    expect(hoisted.addEntry).toHaveBeenCalledWith('fact', '内容', 5);
+    expect(hoisted.addEntry).toHaveBeenCalledWith('fact', '内容', 5, []);
+
+    // 取消标签输入同样不应保存
+    hoisted.showPrompt
+      .mockResolvedValueOnce('fact')
+      .mockResolvedValueOnce('取消标签的内容')
+      .mockResolvedValueOnce('5')
+      .mockResolvedValueOnce(null);
+    el('#btnAddMemoryLg').click();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(hoisted.addEntry).toHaveBeenCalledTimes(2);
   });
 
   it('重复与失败提示', async () => {
     hoisted.loadAllEntries.mockResolvedValue([]);
     await openMemoryModal();
     const { DuplicateEntryError } = await import('../src/renderer/services/memory-service.js');
-    hoisted.showPrompt.mockResolvedValueOnce('fact').mockResolvedValueOnce('重复内容').mockResolvedValueOnce('5');
+    hoisted.showPrompt
+      .mockResolvedValueOnce('fact')
+      .mockResolvedValueOnce('重复内容')
+      .mockResolvedValueOnce('5')
+      .mockResolvedValueOnce('');
     hoisted.addEntry.mockRejectedValueOnce(new (DuplicateEntryError as new () => Error)());
     el('#btnAddMemoryLg').click();
     await new Promise((r) => setTimeout(r, 20));
     expect(hoisted.toast).toHaveBeenCalledWith('该记忆已存在，无需重复添加', 'info', 2000);
 
-    hoisted.showPrompt.mockResolvedValueOnce('fact').mockResolvedValueOnce('失败内容').mockResolvedValueOnce('5');
+    hoisted.showPrompt
+      .mockResolvedValueOnce('fact')
+      .mockResolvedValueOnce('失败内容')
+      .mockResolvedValueOnce('5')
+      .mockResolvedValueOnce('');
     hoisted.addEntry.mockRejectedValueOnce(new Error('disk full'));
     el('#btnAddMemoryLg').click();
     await new Promise((r) => setTimeout(r, 20));

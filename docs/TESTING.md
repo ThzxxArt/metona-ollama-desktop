@@ -1,4 +1,4 @@
-# 测试指南（0.19.1）
+# 测试指南（0.19.2）
 
 ## 1. 分层
 
@@ -55,6 +55,7 @@
 | 回归 | 记忆混合检索、Token 预算注入、幂等 TTL / 置顶保护、编辑/搜索/筛选面板、自动提取会话去重、生命周期设置与备份格式校验        | `tests/memory-v2.test.ts`、`tests/ui-components-panels.test.ts`、`tests/agent-tool-registry.test.ts`、`tests/agent-tool-planning.test.ts` |
 | 回归 | Memory v2 深度边界：BOM/CRLF、条目外杂散内容、危险标签、搜索命中名额、空白查询、TTL 编辑基线、提取 null/中止/关闭、并发写、缓存 epoch、语义旧向量写回、初始化前缓存失效 | `tests/memory-v2-deep.test.ts` |
 | 回归 | 主进程同毫秒备份唯一、BOM/CRLF init 校验；同批 memory 写不去重、写后清理 memory 缓存；导入设置刷新记忆开关；非法 MEMORY 跳过与布尔 allowlist | `tests/ipc-memory.test.ts`、`tests/agent-engine-flow.test.ts`、`tests/settings-features.test.ts`、`tests/backup-v4.test.ts` |
+| 回归 | Memory 0.19.2：embedding 按条目增量失效/回退、4 路并发缺失向量、TTL 精准删 ID、标签安全扫描与 untagged 回退、全局记忆 >10 可搜索、面板添加标签、备份/工作空间清向量、批量删 embedding IPC、search limit 1-50 | `tests/memory-v2-deep.test.ts`、`tests/memory-service-io.test.ts`、`tests/ipc-db.test.ts`、`tests/db-sqlite.test.ts`、`tests/main-preload.test.ts`、`tests/ui-components-panels.test.ts`、`tests/agent-tool-registry.test.ts` |
 | E2E  | Playwright Electron：设置、连接、工具面板                                                                               | `tests/e2e/*.spec.ts`                                     |
 
 ## 2. 常用命令
@@ -80,10 +81,10 @@ xvfb-run -a npm run test:e2e
 
 - 测试文件：96
 - E2E 文件：2（`tests/e2e/app.spec.ts` 与 `tests/e2e/layout.spec.ts`）
-- 通过：2191（2 skipped，均为平台条件跳过）
+- 通过：2201（2 skipped，均为平台条件跳过）
 - 跳过：2
-- 单元覆盖率（全仓 `src/**/*.ts`）：statements 94.39% / branches 85.45% / functions 95.24% / lines 95.78%
-- E2E 合并后覆盖率：statements 97.94% / branches 86.70% / functions 95.87% / lines 98.26%
+- 单元覆盖率（全仓 `src/**/*.ts`）：statements 94.39% / branches 85.49% / functions 95.32% / lines 95.78%
+- E2E 合并后覆盖率：statements 97.95% / branches 86.71% / functions 95.94% / lines 98.27%
 
 ## 4. 覆盖率门槛
 
