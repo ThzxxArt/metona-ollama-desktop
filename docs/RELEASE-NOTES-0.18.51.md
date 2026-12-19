@@ -60,11 +60,11 @@ localStorage 中若是 `{}` 等非数组 JSON，降级写入展开失败，轨�
 
 | 平台 | 文件 | SHA256 |
 |---|---|---|
-| Windows x64 | `Metona.Ollama.Setup.v0.18.51.exe` | `待 Release workflow 生成后回填` |
-| Linux x64 | `Metona.Ollama.v0.18.51-x86_64.AppImage` | `待 Release workflow 生成后回填` |
-| Linux x64 | `metona-ollama_0.18.51_amd64.deb` | `待 Release workflow 生成后回填` |
-| macOS x64 | `Metona.Ollama.v0.18.51-mac-x64.zip` | `待 Release workflow 生成后回填` |
-| macOS arm64 | `Metona.Ollama.v0.18.51-mac-arm64.zip` | `待 Release workflow 生成后回填` |
+| Windows x64 | `Metona.Ollama.Setup.v0.18.51.exe` | `22543bba8c63344e88de722f6400d04397cffe794e75b2969a26130fd3866ee5` |
+| Linux x64 | `Metona.Ollama.v0.18.51-x86_64.AppImage` | `1cf966fbaac12e073e1d417d9c8bda57e51a8a247a28ca154e2a2c2987eba5e5` |
+| Linux x64 | `metona-ollama_0.18.51_amd64.deb` | `c8560962c378ae1e18f0222e4cd6714fbf0500a21cb85f0830943cd5ec544fb3` |
+| macOS x64 | `Metona.Ollama.v0.18.51-mac-x64.zip` | `84201e439fc4544967f0a656f16809a4ab11e445aec7919e1eed811a3be4c5a8` |
+| macOS arm64 | `Metona.Ollama.v0.18.51-mac-arm64.zip` | `208caf26d4a1e9ac6ead1a9a95e52cd619ee76fca4ce1032b744071cedc3387a` |
 
 官方汇总见 Release 附件 `SHA256SUMS.txt`。
 
