@@ -154,10 +154,15 @@ export async function executeToolWithTimeout(
 }
 
 export function hasPathDependency(call: ToolCall, prevBatch: ToolCall[]): boolean {
-  // 命令执行可能读写任意工作区路径，无法从参数精确推断；始终独占批次串行执行。
-  if (call.function.name === 'run_command') {
+  const ownsUnknownWorkspaceImpact = (candidate: ToolCall): boolean => {
+    const name = candidate.function.name;
+    if (name === 'run_command') return true;
+    return name === 'git' && affectsWorkspace('git', candidate.function.arguments || {});
+  };
+  // 命令执行与写类 git 操作可能读/写任意工作区路径，无法从参数精确推断；始终独占批次串行。
+  if (ownsUnknownWorkspaceImpact(call)) {
     if (prevBatch.length > 0) {
-      logInfo(`R27: 串行化(命令独占批次): run_command 排在 ${prevBatch.length} 个工具之后`);
+      logInfo(`R27: 串行化(独占批次): ${call.function.name} 排在 ${prevBatch.length} 个工具之后`);
       return true;
     }
   }
@@ -165,8 +170,8 @@ export function hasPathDependency(call: ToolCall, prevBatch: ToolCall[]): boolea
   const callReadPaths = extractReadPaths(call);
 
   for (const prev of prevBatch) {
-    if (prev.function.name === 'run_command') {
-      logInfo(`R27: 串行化(命令独占批次): ${call.function.name} 等待 run_command`);
+    if (ownsUnknownWorkspaceImpact(prev)) {
+      logInfo(`R27: 串行化(独占批次): ${call.function.name} 等待 ${prev.function.name}`);
       return true;
     }
     const prevWritePaths = extractWritePaths(prev);

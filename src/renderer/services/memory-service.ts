@@ -345,7 +345,7 @@ function fuzzyMatch(a: string, b: string, maxDistance: number): boolean {
  * 关键词搜索记忆
  * R101: 增强 — IDF 权重 + 模糊匹配 + 多词短语奖励
  */
-export function searchMemory(entries: MemoryEntry[], query: string, limit = 0): MemorySearchResult[] {
+export function searchMemory(entries: MemoryEntry[], query: string, limit = 0, trackAccess = true): MemorySearchResult[] {
   if (!query || entries.length === 0) return [];
 
   const queryLower = query.toLowerCase();
@@ -418,28 +418,28 @@ export function searchMemory(entries: MemoryEntry[], query: string, limit = 0): 
   // 去重 + 排序
   const seen = new Set<string>();
   const merged: MemorySearchResult[] = [];
-  const accessedIds: string[] = []; // R106: 需要记录访问的 ID
 
   for (const item of [...alwaysInclude, ...scored.sort((a, b) => b.score - a.score)]) {
     if (!seen.has(item.id)) {
       seen.add(item.id);
       merged.push(item);
-      // R106: 记录访问（但不持久化，只影响本次搜索后的衰减判断）
-      accessedIds.push(item.id);
     }
   }
 
-  // R106: 更新原始 entries 中的访问追踪（影响未来的 TTL 衰减）
-  // 注意：这不会立即持久化，在 writeMemoryFile 时才生效
-  for (const id of accessedIds) {
-    const entry = entries.find(e => e.id === id);
-    if (entry) {
-      entry.lastAccessed = Date.now();
-      entry.accessCount = (entry.accessCount || 0) + 1;
+  const finalResults = limit > 0 ? merged.slice(0, limit) : merged;
+
+  // R106: 只记录真正返回给调用方的条目访问（影响未来 TTL 衰减）。
+  if (trackAccess) {
+    for (const item of finalResults) {
+      const entry = entries.find(e => e.id === item.id);
+      if (entry) {
+        entry.lastAccessed = Date.now();
+        entry.accessCount = (entry.accessCount || 0) + 1;
+      }
     }
   }
 
-  return limit > 0 ? merged.slice(0, limit) : merged;
+  return finalResults;
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -686,7 +686,7 @@ export async function search(query: string, limit = 0): Promise<MemorySearchResu
     // 触发 TTL 衰减检查（带节流，不会每次搜索都执行）
     maybeRunTTLDecay().catch(() => {}); // 非阻塞，失败不影响搜索
     const entries = await loadAllEntries();
-    let results = searchMemory(entries, query, 0);
+    let results = searchMemory(entries, query, 0, false);
 
     // ── 混合检索：关键词分数 + embedding 余弦相似度 ──
     const embeddingEnabled = state.get<boolean>('memoryEmbeddingEnabled', false);
@@ -715,7 +715,8 @@ export async function search(query: string, limit = 0): Promise<MemorySearchResu
     if (limit > 0) results = results.slice(0, limit);
 
     if (results.length > 0) {
-      // 访问计数已在缓存条目上更新，延迟持久化
+      // 只为最终返回给调用方的记忆记录访问计数，再调度延迟持久化
+      for (const result of results) recordMemoryAccess(result.id, entries);
       scheduleHitsFlush();
     }
     return results;

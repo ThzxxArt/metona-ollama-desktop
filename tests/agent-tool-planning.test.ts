@@ -186,6 +186,18 @@ describe('hasPathDependency', () => {
     );
   });
 
+  it('写类 git 独占批次，只读 git 不阻塞无关写入', () => {
+    expect(hasPathDependency(call('git', { action: 'commit' }), [call('write_file', { path: '/ws/a.txt' })])).toBe(
+      true,
+    );
+    expect(
+      hasPathDependency(call('write_file', { path: '/ws/a.txt' }), [call('git', { action: 'add', files: ['a'] })]),
+    ).toBe(true);
+    expect(hasPathDependency(call('write_file', { path: '/ws/a.txt' }), [call('git', { action: 'status' })])).toBe(
+      false,
+    );
+  });
+
   it('diff 的 path1/path2 参与读写依赖检测', () => {
     expect(
       hasPathDependency(call('diff', { mode: 'file_vs_git_head', path1: '/ws/a.txt' }), [

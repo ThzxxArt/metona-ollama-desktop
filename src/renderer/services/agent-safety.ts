@@ -286,6 +286,9 @@ export function recordErrorPattern(toolName: string, errorMsg: string): string |
   if (existing) {
     existing.count++;
     existing.lastSeen = now;
+    // 刷新 LRU 顺序：最近再次出现的错误放到 Map 末尾。
+    _errorPatterns.delete(key);
+    _errorPatterns.set(key, existing);
   } else {
     // LRU 淘汰
     if (_errorPatterns.size >= MAX_ERROR_PATTERNS) {

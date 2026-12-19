@@ -1,4 +1,4 @@
-# 测试指南（0.18.48）
+# 测试指南（0.18.49）
 
 ## 1. 分层
 
@@ -48,6 +48,7 @@
 | 回归 | 记忆写入失败缓存一致性、clearAll embedding、web_fetch 超时开关                                                             | `tests/memory-service-io.test.ts`、`tests/agent-tool-planning.test.ts` |
 | 回归 | 路径冲突解析、同批重复只读合并、备份导出/主题确认、文本工具参数校验                                                       | `tests/agent-tool-planning.test.ts`、`tests/agent-engine-flow.test.ts`、`tests/backup-v4.test.ts`、`tests/settings-data-branches.test.ts`、`tests/tool-parsing.test.ts` |
 | 回归 | 命令独占批次、diff 路径依赖、子代理中止/单次确认、视频帧持久化                                                             | `tests/agent-tool-planning.test.ts`、`tests/agent-sub-agent.test.ts`、`tests/renderer-chat-db.test.ts` |
+| 回归 | 文件内容持久化、会话追踪重置、写类 git 独占批次、记忆访问统计、错误模式 LRU                                               | `tests/renderer-chat-db.test.ts`、`tests/agent-tool-planning.test.ts`、`tests/memory-service.test.ts`、`tests/agent-safety.test.ts` |
 | E2E  | Playwright Electron：设置、连接、工具面板                                                                               | `tests/e2e/*.spec.ts`                                     |
 
 ## 2. 常用命令
@@ -73,10 +74,10 @@ xvfb-run -a npm run test:e2e
 
 - 测试文件：94
 - E2E 文件：2（`tests/e2e/app.spec.ts` 与 `tests/e2e/layout.spec.ts`）
-- 通过：2118（2 skipped，均为平台条件跳过）
+- 通过：2123（2 skipped，均为平台条件跳过）
 - 跳过：2
-- 单元覆盖率（全仓 `src/**/*.ts`）：statements 94.34% / branches 85.40% / functions 94.97% / lines 95.68%
-- E2E 合并后覆盖率：statements 97.85% / branches 86.62% / functions 95.62% / lines 98.19%
+- 单元覆盖率（全仓 `src/**/*.ts`）：statements 94.35% / branches 85.43% / functions 94.97% / lines 95.69%
+- E2E 合并后覆盖率：statements 97.85% / branches 86.65% / functions 95.62% / lines 98.20%
 
 ## 4. 覆盖率门槛
 

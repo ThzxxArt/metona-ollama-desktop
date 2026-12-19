@@ -85,6 +85,15 @@ describe('searchMemory', () => {
     expect(rustEntry.accessCount).toBeGreaterThan(0);
     expect(rustEntry.lastAccessed).toBeGreaterThan(0);
   });
+
+  it('limit 只更新实际返回条目的访问统计', () => {
+    const copy = entries.map((e) => ({ ...e, accessCount: 0, lastAccessed: undefined }));
+    const out = searchMemory(copy, '用户', 1);
+    expect(out).toHaveLength(1);
+    const touched = copy.filter((e) => (e.accessCount || 0) > 0);
+    expect(touched).toHaveLength(1);
+    expect(touched[0].id).toBe(out[0].id);
+  });
 });
 
 describe('formatMemoryContext', () => {

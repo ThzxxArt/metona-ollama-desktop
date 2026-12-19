@@ -77,6 +77,8 @@ export class ChatDB {
         ...((msg as { _videoFrames?: VideoFrame[] })._videoFrames?.length && {
           videoFrames: (msg as { _videoFrames?: VideoFrame[] })._videoFrames,
         }),
+        ...(msg._fileContents?.length && { fileContents: msg._fileContents }),
+        ...(msg._apiContent && { apiContent: msg._apiContent }),
         ...(msg.compressed && { compressed: true }),
       }),
       eval_count: msg.eval_count || null,
@@ -92,6 +94,8 @@ export class ChatDB {
     files?: ChatFile[];
     videos?: Array<{ fileName: string; frameCount: number; duration: number }>;
     videoFrames?: VideoFrame[];
+    fileContents?: ChatMessage['_fileContents'];
+    apiContent?: string;
     compressed?: boolean;
   } {
     try {
@@ -100,6 +104,8 @@ export class ChatDB {
         files: a.files,
         videos: a.videos,
         videoFrames: Array.isArray(a.videoFrames) ? a.videoFrames : undefined,
+        fileContents: Array.isArray(a.fileContents) ? a.fileContents : undefined,
+        apiContent: typeof a.apiContent === 'string' ? a.apiContent : undefined,
         compressed: a.compressed === true,
       };
     } catch {
@@ -124,6 +130,8 @@ export class ChatDB {
       ...(att.files?.length && { files: att.files }),
       ...(att.videos?.length && { _videos: att.videos }),
       ...(att.videoFrames?.length && { _videoFrames: att.videoFrames }),
+      ...(att.fileContents?.length && { _fileContents: att.fileContents }),
+      ...(att.apiContent && { _apiContent: att.apiContent }),
     };
   }
 
@@ -259,10 +267,14 @@ export class ChatDB {
 
   async deleteSession(id: string): Promise<void> {
     await dbBridge().deleteSession(id);
+    this._savedIdsBySession.delete(id);
+    this._savedRowsBySession.delete(id);
   }
 
   async clearAll(): Promise<void> {
     await dbBridge().clearAllSessions();
+    this._savedIdsBySession.clear();
+    this._savedRowsBySession.clear();
   }
 
   async importSessions(sessions: ChatSession[]): Promise<{ imported: number; skipped: number }> {
@@ -295,6 +307,8 @@ export class ChatDB {
             ...((m as { _videoFrames?: VideoFrame[] })._videoFrames?.length && {
               videoFrames: (m as { _videoFrames?: VideoFrame[] })._videoFrames,
             }),
+            ...(m._fileContents?.length && { fileContents: m._fileContents }),
+            ...(m._apiContent && { apiContent: m._apiContent }),
             ...(m.compressed && { compressed: true }),
           }),
           eval_count: m.eval_count || null,
@@ -308,7 +322,10 @@ export class ChatDB {
       settings: [],
       exportedAt: Date.now(),
     };
-    return dbBridge().importSessions(data);
+    const result = await dbBridge().importSessions(data);
+    // 导入可能覆盖当前会话内容；清空跟踪，下一次保存按数据库真实状态重新对齐。
+    this.resetSavedMsgTracking();
+    return result;
   }
 
   // ── Settings ──

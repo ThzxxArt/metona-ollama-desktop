@@ -13,6 +13,7 @@ import {
   formatErrorRecovery,
   resetAllSafetyState,
   storeToolResult,
+  collectDiagnostics,
 } from '../src/renderer/services/agent-safety.js';
 
 describe('classifyError', () => {
@@ -182,6 +183,14 @@ describe('recordErrorPattern', () => {
     recordErrorPattern('read_file', 'ENOENT: no such file');
     const hint = recordErrorPattern('read_file', 'ENOENT: no such file');
     expect(hint).toContain('错误模式提示');
+  });
+
+  it('命中已有错误模式时刷新 LRU，避免近期错误被淘汰', () => {
+    for (let i = 0; i < 50; i++) recordErrorPattern(`tool${i}`, `unique error ${i}`);
+    recordErrorPattern('tool0', 'unique error 0');
+    recordErrorPattern('newtool', 'unique error new');
+    const diag = collectDiagnostics();
+    expect(diag.topErrorPatterns[0]).toMatchObject({ tool: 'tool0', count: 2 });
   });
 });
 

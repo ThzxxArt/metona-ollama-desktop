@@ -58,7 +58,7 @@ describe('ChatDB 桌面端仓储', () => {
     ]);
   });
 
-  it('saveSession 持久化视频帧附件', async () => {
+  it('saveSession 持久化视频帧、文件内容与 API 内容', async () => {
     db.getMessageIds.mockResolvedValueOnce([]);
     const repo = new ChatDB();
     await repo.saveSession(
@@ -66,15 +66,20 @@ describe('ChatDB 桌面端仓储', () => {
         messages: [
           {
             role: 'user',
-            content: 'video',
+            content: 'attachments',
             timestamp: 10,
             _videoFrames: [{ name: 'f', base64: 'img', timestampSeconds: 1 }],
+            _fileContents: [{ name: 'a.js', language: 'javascript', content: 'const x = 1;' }],
+            _apiContent: 'full api content',
           },
         ],
       }),
     );
     const rows = db.saveMessagesBatch.mock.calls[0][0] as Array<Record<string, unknown>>;
-    expect(rows[0].attachments).toEqual(expect.stringContaining('videoFrames'));
+    const attachments = String(rows[0].attachments);
+    expect(attachments).toContain('videoFrames');
+    expect(attachments).toContain('fileContents');
+    expect(attachments).toContain('apiContent');
   });
 
   it('saveSession 对已存在消息的内容/Token 统计变化执行 upsert', async () => {
@@ -159,6 +164,8 @@ describe('ChatDB 桌面端仓储', () => {
           files: [{ name: 'a' }],
           videos: [{ fileName: 'v' }],
           videoFrames: [{ name: 'f', base64: 'img', timestampSeconds: 1 }],
+          fileContents: [{ name: 'a.js', language: 'javascript', content: 'const x = 1;' }],
+          apiContent: '带附件的 API 内容',
           compressed: true,
         }),
         eval_count: 1,
@@ -178,6 +185,8 @@ describe('ChatDB 桌面端仓储', () => {
       files: [{ name: 'a' }],
       _videos: [{ fileName: 'v' }],
       _videoFrames: [{ name: 'f', base64: 'img', timestampSeconds: 1 }],
+      _fileContents: [{ name: 'a.js', language: 'javascript', content: 'const x = 1;' }],
+      _apiContent: '带附件的 API 内容',
     });
   });
 
@@ -311,6 +320,8 @@ describe('ChatDB 桌面端仓储', () => {
             files: [{ name: 'f' }],
             _videos: [{ fileName: 'v', frameCount: 1, duration: 2 }],
             _videoFrames: [{ name: 'f', base64: 'img', timestampSeconds: 1 }],
+            _fileContents: [{ name: 'f.js', language: 'javascript', content: 'const y = 2;' }],
+            _apiContent: '导入的 API 内容',
             compressed: true,
             eval_count: 1,
             prompt_eval_count: 2,
@@ -332,6 +343,7 @@ describe('ChatDB 桌面端仓储', () => {
       attachments: expect.stringContaining('videos'),
     });
     expect(data.messages[0].attachments).toEqual(expect.stringContaining('videoFrames'));
+    expect(data.messages[0].attachments).toEqual(expect.stringContaining('fileContents'));
   });
 
   it('设置读写透传', async () => {
@@ -345,8 +357,44 @@ describe('ChatDB 桌面端仓储', () => {
 
   it('resetSavedMsgTracking 清空追踪', async () => {
     const repo = new ChatDB();
+    db.getMessageIds.mockResolvedValueOnce([]);
+    await repo.saveSession(session({ messages: [{ role: 'user', content: 'hi', timestamp: 10 }] }));
+    db.saveMessagesBatch.mockClear();
     repo.resetSavedMsgTracking();
-    expect(() => repo.resetSavedMsgTracking()).not.toThrow();
+    db.getMessageIds.mockResolvedValueOnce([]);
+    await repo.saveSession(session({ messages: [{ role: 'user', content: 'hi', timestamp: 10 }] }));
+    expect(db.saveMessagesBatch).toHaveBeenCalledTimes(1);
+  });
+
+  it('deleteSession/clearAll 清理消息追踪', async () => {
+    const repo = new ChatDB();
+    const s = session({ messages: [{ role: 'user', content: 'hi', timestamp: 10 }] });
+    db.getMessageIds.mockResolvedValueOnce([]);
+    await repo.saveSession(s);
+    await repo.deleteSession('s1');
+    db.saveMessagesBatch.mockClear();
+    db.getMessageIds.mockResolvedValueOnce([]);
+    await repo.saveSession(s);
+    expect(db.saveMessagesBatch).toHaveBeenCalledTimes(1);
+
+    await repo.deleteSession('s1');
+    await repo.clearAll();
+    db.saveMessagesBatch.mockClear();
+    db.getMessageIds.mockResolvedValueOnce([]);
+    await repo.saveSession(s);
+    expect(db.saveMessagesBatch).toHaveBeenCalledTimes(1);
+  });
+
+  it('importSessions 后清理消息追踪', async () => {
+    const repo = new ChatDB();
+    const s = session({ messages: [{ role: 'user', content: 'hi', timestamp: 10 }] });
+    db.getMessageIds.mockResolvedValueOnce([]);
+    await repo.saveSession(s);
+    await repo.importSessions([s]);
+    db.saveMessagesBatch.mockClear();
+    db.getMessageIds.mockResolvedValueOnce([]);
+    await repo.saveSession(s);
+    expect(db.saveMessagesBatch).toHaveBeenCalledTimes(1);
   });
 
   it('无桌面桥时 init 抛错', async () => {
