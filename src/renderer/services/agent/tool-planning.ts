@@ -28,7 +28,7 @@ const TOOL_TIMEOUT_MAP: Record<
   string,
   { base: number; grade: 'fast' | 'medium' | 'slow' | 'long'; description: string }
 > = {
-  memory: { base: 5_000, grade: 'fast', description: '记忆操作' },
+  memory: { base: 30_000, grade: 'slow', description: '记忆操作（含语义检索 / embedding）' },
   session: { base: 5_000, grade: 'fast', description: '会话读取' },
   list_directory: { base: 10_000, grade: 'medium', description: '列目录' },
   delete_file: { base: 10_000, grade: 'medium', description: '删除文件' },
@@ -49,6 +49,19 @@ const TOOL_TIMEOUT_MAP: Record<
 
 /** 子代理自身超时后留出的回传余量。 */
 const SUB_AGENT_TIMEOUT_MARGIN_MS = 15_000;
+
+const MEMORY_MUTATING_ACTIONS = new Set(['add', 'replace', 'update', 'remove', 'remove_batch']);
+
+/** 记忆写操作（add/replace/update/remove/remove_batch）不参与工具结果缓存与重试复用。 */
+export function isMemoryMutationAction(toolName: string, args: Record<string, unknown>): boolean {
+  if (toolName !== 'memory') return false;
+  return MEMORY_MUTATING_ACTIONS.has(String(args?.action || '').toLowerCase());
+}
+
+/** 工具调用是否允许命中/写入同轮缓存。 */
+export function isCacheableToolCall(toolName: string, args: Record<string, unknown>): boolean {
+  return !SIDE_EFFECT_TOOLS.has(toolName) && !isMemoryMutationAction(toolName, args);
+}
 
 export function getAdjustedToolTimeout(toolName: string, args: Record<string, unknown>): number {
   const config = TOOL_TIMEOUT_MAP[toolName] ?? TOOL_TIMEOUT_MAP.default;
@@ -390,6 +403,18 @@ export function invalidatePathCaches(): number {
     const sep = key.indexOf('::');
     const toolName = sep >= 0 ? key.slice(0, sep) : key;
     if (PATH_CACHE_TOOLS.has(toolName)) {
+      toolResultCache.delete(key);
+      removed++;
+    }
+  }
+  return removed;
+}
+
+/** 记忆内容写入后清理 memory 工具结果缓存，避免 read_all/search 返回旧快照。 */
+export function invalidateMemoryToolCaches(): number {
+  let removed = 0;
+  for (const key of toolResultCache.keys()) {
+    if (key.startsWith('memory::')) {
       toolResultCache.delete(key);
       removed++;
     }

@@ -8,6 +8,8 @@
 
 import type { ChatDB } from '../../db/chat-db.js';
 import type { ChatSession } from '../../types.js';
+import { validateMemoryMd } from '../../../shared/memory-format.js';
+import { invalidateMemoryCache } from '../memory-service.js';
 
 export const BACKUP_VERSION = 4;
 export const LEGACY_PAYLOAD_VERSION = 3;
@@ -30,6 +32,8 @@ export const BACKUP_SETTING_KEYS = [
   'loopWatchdogMs',
   'memoryEmbeddingEnabled',
   'memoryEmbeddingModel',
+  'memoryAutoExtract',
+  'memoryTTLEnabled',
   'checkUpdates',
   'searxng_enabled',
   'searxng_url',
@@ -74,6 +78,8 @@ const SETTING_VALUE_TYPES: Record<BackedUpSettingKey, SettingValueType> = {
   loopWatchdogMs: 'number',
   memoryEmbeddingEnabled: 'boolean',
   memoryEmbeddingModel: 'string',
+  memoryAutoExtract: 'boolean',
+  memoryTTLEnabled: 'boolean',
   checkUpdates: 'boolean',
   searxng_enabled: 'boolean',
   searxng_url: 'string',
@@ -384,7 +390,7 @@ export function createBackupPayload(input: BackupPayloadInput): BackupPayload {
   };
 }
 
-/** 校验 MEMORY.md 原文；memory 为空表示不恢复（缺失/空/超大/类型错误） */
+/** 校验 MEMORY.md 原文；memory 为空表示不恢复（缺失/空/超大/类型错误/格式非法） */
 export function validateBackupMemory(raw: unknown): { memory: string; warning?: string } {
   if (raw === undefined || raw === null) return { memory: '' };
   if (typeof raw !== 'string') return { memory: '', warning: '备份中的 MEMORY.md 不是字符串，已跳过恢复' };
@@ -394,6 +400,13 @@ export function validateBackupMemory(raw: unknown): { memory: string; warning?: 
     return {
       memory: '',
       warning: `备份中的 MEMORY.md 超过 ${Math.floor(MAX_MEMORY_BYTES / 1024 / 1024)}MB，已跳过恢复`,
+    };
+  }
+  const validation = validateMemoryMd(raw);
+  if (!validation.valid) {
+    return {
+      memory: '',
+      warning: `备份中的 MEMORY.md 格式无效，已跳过恢复: ${validation.error || '未知错误'}`,
     };
   }
   return { memory: raw };
@@ -428,6 +441,8 @@ export async function writeMemoryFromBackup(memory: string): Promise<void> {
   if (!access) throw new Error('当前客户端不支持 MEMORY.md 写入，已取消恢复');
   const result = await access.write(memory, '备份恢复');
   if (!result.success) throw new Error(result.error || '写入 MEMORY.md 失败');
+  // 外部恢复绕过了 memory-service 的缓存；立即失效，避免后续搜索/写回覆盖刚恢复的内容。
+  invalidateMemoryCache();
 }
 
 /** 应用主题（含 auto）；保持与设置面板一致的 data-theme / theme-color 行为 */

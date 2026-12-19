@@ -431,39 +431,53 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
 - search: {"action":"search","query":"keywords","limit":8}
 - add: {"action":"add","type":"fact","content":"the memory content","importance":8,"tags":["tag1","tag2"]}  ← type and content are REQUIRED for add!
 - replace: {"action":"replace","old_text":"unique substring","new_content":"replacement"}
+- update: {"action":"update","id":"mem_20260101_001","importance":9,"tags":["tag1"],"pinned":true} or use old_text instead of id
 - remove: {"action":"remove","old_text":"unique substring"}
 - remove_batch: {"action":"remove_batch","old_texts":["substring1","substring2","substring3"]}  ← Batch delete multiple entries in one call
 - read_all: {"action":"read_all"}
 
 CRITICAL: For add action, you MUST include both "type" (fact/preference/rule) and "content" fields. If you omit them, the call will fail.
-TIP: Use remove_batch when deleting multiple entries — it's much more efficient than calling remove repeatedly.`,
+TIP: Use update to change type/content/importance/tags/pinned without deleting the entry. Use remove_batch when deleting multiple entries — it's much more efficient than calling remove repeatedly.`,
       parameters: {
         type: 'object',
         required: ['action'],
         properties: {
           action: {
             type: 'string',
-            enum: ['search', 'add', 'replace', 'remove', 'remove_batch', 'read_all'],
+            enum: ['search', 'add', 'replace', 'update', 'remove', 'remove_batch', 'read_all'],
             description:
-              'Which operation to perform. Note: "add" requires "type"+"content", "replace" requires "old_text"+"new_content", "remove" requires "old_text", "remove_batch" requires "old_texts" (array), "search" requires "query".',
+              'Which operation to perform. Note: "add" requires "type"+"content", "replace" requires "old_text"+"new_content", "update" requires "id" or "old_text" plus at least one changed field, "remove" requires "old_text", "remove_batch" requires "old_texts" (array), "search" requires "query".',
           },
           query: { type: 'string', description: '[search REQUIRED] Keywords to search for.' },
           limit: { type: 'integer', description: '[search] Max results. Default: 8.' },
+          id: { type: 'string', description: '[update] Exact memory ID (mem_YYYYMMDD_NNN).' },
           type: {
             type: 'string',
             enum: ['fact', 'preference', 'rule'],
-            description: '[add REQUIRED] Memory type. fact=user info, preference=user preference, rule=behavior rule.',
+            description:
+              '[add REQUIRED, update] Memory type. fact=user info, preference=user preference, rule=behavior rule.',
           },
           content: {
             type: 'string',
-            description: '[add REQUIRED, replace] Memory text. Keep it concise (8-100 chars).',
+            description: '[add REQUIRED, replace/update] Memory text. Keep it concise (8-100 chars).',
           },
-          importance: { type: 'integer', description: '[add] Priority 1-10. Default: 5. Use 8+ for critical info.' },
-          tags: { type: 'array', items: { type: 'string' }, description: '[add] 2-5 keywords for search matching.' },
+          importance: {
+            type: 'integer',
+            description: '[add/update] Priority 1-10. Default: 5. Use 8+ for critical info.',
+          },
+          tags: {
+            type: 'array',
+            items: { type: 'string' },
+            description: '[add/update] 2-5 keywords for search matching.',
+          },
+          pinned: {
+            type: 'boolean',
+            description: '[update] Pin or unpin the entry (pinned entries never decay or auto-clean).',
+          },
           old_text: {
             type: 'string',
             description:
-              '[replace, remove REQUIRED] Unique substring to identify the entry. Must be ≥5 chars. Use exact text from read_all for best results.',
+              '[replace, update, remove] Unique substring to identify the entry. Must be ≥5 chars. Use exact text from read_all for best results.',
           },
           old_texts: {
             type: 'array',

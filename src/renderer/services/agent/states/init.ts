@@ -59,6 +59,7 @@ export async function handleInit(
   const stableSystemParts: string[] = [];
   const dynamicContextParts: string[] = [];
   const workspaceDir = getWorkspaceDirPath();
+  const memoryContextBudget = Math.max(300, Math.min(1400, Math.floor(getEffectiveNumCtx() * 0.08)));
 
   await loadCustomFiles(workspaceDir || '', stableSystemParts);
   if (isAborted(ctx.runId)) throw new DOMException('Aborted', 'AbortError');
@@ -66,16 +67,20 @@ export async function handleInit(
   if (userContent) {
     try {
       const relevantMemories = await search(userContent, 6);
-      if (relevantMemories.length > 0) dynamicContextParts.push(formatMemoryContext(relevantMemories));
+      if (relevantMemories.length > 0) {
+        dynamicContextParts.push(formatMemoryContext(relevantMemories, { tokenBudget: memoryContextBudget }));
+      }
     } catch {
       /* 记忆搜索失败不影响主流程 */
     }
     if (isAborted(ctx.runId)) throw new DOMException('Aborted', 'AbortError');
   } else if (images.length > 0) {
-    // 图片-only 消息没有查询词，但仍需注入全局 rule/preference，避免行为规则丢失。
+    // 图片-only 消息没有查询词，但仍需注入全局 rule/preference/pinned，避免行为规则丢失。
     try {
       const globalMemories = await getGlobalMemories(6);
-      if (globalMemories.length > 0) dynamicContextParts.push(formatMemoryContext(globalMemories));
+      if (globalMemories.length > 0) {
+        dynamicContextParts.push(formatMemoryContext(globalMemories, { tokenBudget: memoryContextBudget }));
+      }
     } catch {
       /* 记忆读取失败不影响主流程 */
     }

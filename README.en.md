@@ -43,7 +43,7 @@
 - **Configurable max output tokens**: default 4096, range 256–131072; mapped to Ollama `num_predict`, OpenAI-compatible `max_tokens` (falling back to `max_completion_tokens` only when the server explicitly requires it), and Anthropic-compatible `max_tokens`.
 - **Remote model unloading**: self-hosted remote unloads on new session/exit by default; Ollama Cloud is skipped; manual unload is available.
 - **Ollama 0.40 features**: `done_reason` truncation notice, cached-token metrics, cloud badges, Think levels, structured outputs.
-- **Hybrid memory**: keyword/IDF + embedding cosine similarity, cached in `memory_embeddings`, keyword fallback on failure.
+- **Memory System 2.0**: CJK bigram + keyword/IDF + tags/fuzzy + embedding cosine hybrid retrieval; token-budgeted context injection; idempotent TTL decay with pinning; session-fingerprinted auto-extraction; a management panel with search/filter/sort/edit/pin; shared format validation and atomic main-process writes.
 - **`.metona` v3 backups**: optional password with PBKDF2 + AES-256-GCM. v1/v2 backups are rejected.
 - **Read aloud**: Web Speech API, with an Ollama speech adapter reserved.
 - **Update check**: async GitHub Release check; notification only, no silent install.
@@ -152,6 +152,8 @@
 > **0.18.50** hardens context statistics and compression: hashing uses full content, message merging preserves images/thinking/tool_name, invalid numCtx is guarded, empty system messages are omitted, and token trends reset per run. Upgrades in place from 0.18.49.
 >
 > **0.18.51** hardens core runtime paths: invalid num_ctx falls back to default, metrics strictly check runId, trace fallback rebuilds non-array storage, MEMORY.md rejects duplicate IDs and avoids ID collisions, and session-summary restore normalizes entries. Upgrades in place from 0.18.50.
+>
+> **0.19.0** is the Memory System 2.0 major update: shared MEMORY.md format validation with atomic main-process writes, CJK bigram/IDF/tag/fuzzy + embedding hybrid retrieval, token-budgeted prompt injection, idempotent TTL decay and pinning, a searchable/filterable/editable memory panel, a memory-tool `update` action, session-fingerprinted extraction dedupe, and memory lifecycle settings. It keeps 0.18.x settings and legacy MEMORY.md compatibility, so it upgrades in place from 0.18.51.
 
 ## Screenshots
 
@@ -175,11 +177,11 @@ Get the latest packages from [Releases](https://github.com/ThzxxArt/metona-ollam
 
 | Platform | Artifact | Notes |
 |---|---|---|
-| Windows x64 | `Metona.Ollama.Setup.v0.18.51.exe` | NSIS; unsigned, SmartScreen may warn |
-| Linux x64 | `Metona.Ollama.v0.18.51-x86_64.AppImage` | Portable; `chmod +x` then run |
-| Linux x64 | `metona-ollama_0.18.51_amd64.deb` | Debian / Ubuntu |
-| macOS x64 | `Metona.Ollama.v0.18.51-mac-x64.zip` | Unsigned, not notarized |
-| macOS arm64 | `Metona.Ollama.v0.18.51-mac-arm64.zip` | Apple Silicon |
+| Windows x64 | `Metona.Ollama.Setup.v0.19.0.exe` | NSIS; unsigned, SmartScreen may warn |
+| Linux x64 | `Metona.Ollama.v0.19.0-x86_64.AppImage` | Portable; `chmod +x` then run |
+| Linux x64 | `metona-ollama_0.19.0_amd64.deb` | Debian / Ubuntu |
+| macOS x64 | `Metona.Ollama.v0.19.0-mac-x64.zip` | Unsigned, not notarized |
+| macOS arm64 | `Metona.Ollama.v0.19.0-mac-arm64.zip` | Apple Silicon |
 
 Each release includes `SHA256SUMS.txt`. On macOS, if Gatekeeper blocks the app:
 
@@ -263,7 +265,7 @@ Compatibility:
 | 13 | `web_fetch` | Readable text extraction with browser fallback |
 | 14 | `browser` | `action: open/extract/screenshot/click/type/scroll/wait/evaluate/close` |
 | 15 | `git` | 17 subcommands |
-| 16 | `memory` | search/add/replace/remove/remove_batch/read_all |
+| 16 | `memory` | search/add/replace/update/remove/remove_batch/read_all |
 | 17 | `session` | `action: list \| read` |
 | 18 | `spawn_task` | Sub-agent delegation |
 
@@ -343,8 +345,8 @@ Stack: Electron 45 · TypeScript 6.0 · Vite 8 · Vitest 5 · `node:sqlite` · z
 ## Release
 
 ```bash
-git tag v0.18.51
-git push origin v0.18.51
+git tag v0.19.0
+git push origin v0.19.0
 ```
 
 GitHub Actions builds Windows / Linux / macOS artifacts, writes `SHA256SUMS.txt`, and creates the release.

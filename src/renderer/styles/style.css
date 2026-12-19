@@ -3913,3 +3913,73 @@ html, body {
     overflow-wrap: break-word;
 }
 .msg-compressed-card.expanded .compressed-body { display: block; }
+
+/* ── 0.19 记忆管理 v2 ── */
+.memory-toolbar {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 8px;
+}
+.memory-toolbar .setting-input {
+    margin-bottom: 0;
+}
+.memory-search-input {
+    flex: 1 1 220px;
+    min-width: 160px;
+}
+.memory-filter-select,
+.memory-sort-select {
+    flex: 0 1 130px;
+    width: auto;
+}
+.memory-stats {
+    font-size: 11px;
+    color: var(--text-tertiary);
+    padding: 4px 2px 8px;
+    line-height: 1.5;
+}
+.memory-item-actions {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    flex-shrink: 0;
+}
+.memory-item-pin,
+.memory-item-edit,
+.memory-item-delete {
+    background: none;
+    border: none;
+    color: var(--text-tertiary);
+    cursor: pointer;
+    font-size: 14px;
+    padding: 2px 5px;
+    line-height: 1;
+    border-radius: 4px;
+    transition: var(--transition);
+}
+.memory-item-pin:hover,
+.memory-item-edit:hover,
+.memory-item-delete:hover {
+    background: var(--bg-layer);
+    color: var(--text-primary);
+}
+.memory-item-pin.active {
+    color: var(--accent);
+}
+.memory-entry-simple.is-pinned {
+    border-color: rgba(232, 115, 74, 0.35);
+}
+.memory-pin-badge {
+    display: inline-block;
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--accent);
+    background: var(--accent-subtle);
+    border-radius: 10px;
+    padding: 0 6px;
+    vertical-align: middle;
+}
+.memory-entry-meta {
+    color: var(--text-tertiary);
+}

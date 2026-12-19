@@ -15,6 +15,8 @@ const hoisted = vi.hoisted(() => {
     search: vi.fn(),
     addEntry: vi.fn(),
     replaceEntry: vi.fn(),
+    updateEntry: vi.fn(),
+    updateEntryById: vi.fn(),
     removeEntry: vi.fn(),
     removeEntries: vi.fn(),
     loadAllEntries: vi.fn(),
@@ -28,6 +30,8 @@ vi.mock('../src/renderer/services/memory-service.js', () => ({
   search: hoisted.search,
   addEntry: hoisted.addEntry,
   replaceEntry: hoisted.replaceEntry,
+  updateEntry: hoisted.updateEntry,
+  updateEntryById: hoisted.updateEntryById,
   removeEntry: hoisted.removeEntry,
   removeEntries: hoisted.removeEntries,
   loadAllEntries: hoisted.loadAllEntries,
@@ -286,6 +290,42 @@ describe('memory 工具', () => {
     const r = await executeTool('memory', { action: 'remove_batch', old_texts: ['a', 1] });
     expect(hoisted.removeEntries).toHaveBeenCalledWith(['a', '1']);
     expect(r).toMatchObject({ success: true, deleted: 0, failed: 0 });
+  });
+
+  it('update 支持按 id 或 old_text 更新并校验参数', async () => {
+    expect((await executeTool('memory', { action: 'update' })).success).toBe(false);
+    expect((await executeTool('memory', { action: 'update', id: 'mem_1' })).success).toBe(false);
+    expect((await executeTool('memory', { action: 'update', id: 'mem_1', importance: 'not-a-number' })).success).toBe(
+      false,
+    );
+
+    hoisted.updateEntryById.mockResolvedValue({
+      success: true,
+      message: '已更新记忆: mem_1',
+      entry: { id: 'mem_1', pinned: true },
+    });
+    const byId = await executeTool('memory', {
+      action: 'update',
+      id: 'mem_1',
+      type: 'rule',
+      content: '新内容',
+      importance: '99',
+      tags: ['t'],
+      pinned: true,
+    });
+    expect(hoisted.updateEntryById).toHaveBeenCalledWith('mem_1', {
+      type: 'rule',
+      content: '新内容',
+      importance: 10,
+      tags: ['t'],
+      pinned: true,
+    });
+    expect(byId).toMatchObject({ success: true, action: 'update' });
+
+    hoisted.updateEntry.mockResolvedValue({ success: false, message: '未找到' });
+    const byText = await executeTool('memory', { action: 'update', old_text: 'abcde', importance: 7 });
+    expect(hoisted.updateEntry).toHaveBeenCalledWith('abcde', { importance: 7 });
+    expect(byText).toMatchObject({ success: false, error: '未找到' });
   });
 
   it('read_all 与未知 action 被 schema 拒绝', async () => {

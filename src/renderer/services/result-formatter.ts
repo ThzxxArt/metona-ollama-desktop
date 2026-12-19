@@ -192,6 +192,17 @@ export function formatToolResultForModel(toolName: string, result: ToolResult): 
         }
         return JSON.stringify({ success: true, action: 'search', formatted: lines.join('\n'), total: results.length });
       }
+      if ((result as Record<string, unknown>).action === 'update') {
+        const entry = (result as Record<string, unknown>).entry as
+          | { id?: string; type?: string; content?: string; importance?: number }
+          | undefined;
+        return JSON.stringify({
+          success: result.success,
+          action: 'update',
+          message: result.message,
+          ...(entry && { entry }),
+        });
+      }
       // remove_batch 结果：格式化每条匹配情况
       if ((result as Record<string, unknown>).action === 'remove_batch') {
         const items = ((result as Record<string, unknown>).results || []) as Array<{ old_text: string; matched: boolean; entry_id?: string; error?: string }>;

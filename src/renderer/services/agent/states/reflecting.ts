@@ -88,17 +88,18 @@ export async function handleReflecting(
   logInfo('模型停止工具调用 → ReAct Agent Loop 结束');
 
   const memorySignal = state.get<AbortController | null>(KEYS.ABORT_CONTROLLER)?.signal;
-  if (!memorySignal?.aborted) {
+  if (!memorySignal?.aborted && state.get<boolean>('memoryAutoExtract', true)) {
     const api = state.get<OllamaAPI>(KEYS.API);
     const model = state.get<string>('_defaultModel', '');
     const session = state.get<ChatSession | null>(KEYS.CURRENT_SESSION);
     const msgsForMemory = (session?.messages || ctx.messages)
       .filter((m) => m.role === 'user' || m.role === 'assistant')
       .map((m) => ({ role: m.role, content: m.content || '' }));
+    const sessionId = ctx.sessionId;
     scheduleMemoryExtraction((signal) => {
       import('../../memory-service.js')
         .then(({ extractAndSaveMemories }) => {
-          extractAndSaveMemories(msgsForMemory, api, model, signal).catch(() => {});
+          extractAndSaveMemories(msgsForMemory, api, model, signal, { sessionId }).catch(() => {});
         })
         .catch(() => {});
     });

@@ -1,4 +1,4 @@
-# 开发指南（0.18.51）
+# 开发指南（0.19.0）
 
 ## 1. 环境
 
@@ -44,6 +44,7 @@ src/
   shared/
     contracts/          # 主进程 / preload / 渲染进程共享类型
     schemas/            # zod IPC 校验
+    memory-format.ts    # MEMORY.md v2 解析 / 序列化 / 严格校验
   main/
     main.ts             # 主进程入口、CSP、窗口、退出卸载
     window-state.ts     # 主窗口 / 退出状态（打破 main ↔ ipc / menu / tray 循环）
@@ -92,6 +93,7 @@ src/
       agent/            # state/runtime/prompt/stream/tool-planning/trace/stats
       agent/states/     # init/parsing/executing/observing/reflecting/compressing
       context/          # tokenizer/builder/compressor/metrics/session-summary/checkpoint
+      memory/           # search/lifecycle（Memory v2 检索与生命周期）
       tools/            # catalog/validate/format/analytics
       workspace-state.ts# 工作空间路径（无 UI 依赖）
       tool-registry.ts  # 18 工具调度（400 行）
@@ -171,7 +173,7 @@ npm test
 npm run test:coverage
 ```
 
-当前基线：94 个单测文件 + 2 个 E2E 文件，2129 通过，2 跳过；全仓单测覆盖率 statements 94.34% / branches 85.43% / functions 94.97% / lines 95.67%，E2E 合并后 97.86% / 86.65% / 95.62% / 98.20%。
+当前基线：95 个单测文件 + 2 个 E2E 文件，2156 通过，2 跳过；全仓单测覆盖率 statements 94.30% / branches 85.27% / functions 95.18% / lines 95.69%，E2E 合并后覆盖率 97.92% / 86.53% / 95.81% / 98.24%。
 
 E2E：
 
@@ -200,8 +202,8 @@ npm run dist:mac     # x64 + arm64 zip
 ## 11. 发布
 
 ```bash
-git tag v0.18.51
-git push origin v0.18.51
+git tag v0.19.0
+git push origin v0.19.0
 ```
 
 `.github/workflows/release.yml` 会：

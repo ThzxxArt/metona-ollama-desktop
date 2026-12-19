@@ -45,13 +45,13 @@
 - **最大输出 Token 可调**：默认 4096，范围 256–131072；Ollama 映射 `num_predict`，OpenAI 兼容默认映射 `max_tokens`（仅当服务端明确要求时自动回退 `max_completion_tokens`），Anthropic 兼容映射 `max_tokens`。
 - **远程模型卸载**：自建远程默认在新建会话/退出时释放；Ollama Cloud 自动跳过；支持手动“释放显存”。
 - **Ollama 0.40 能力**：`done_reason` 截断提示、`prompt_eval_cached_count` 缓存命中、云模型徽章、Think 档位、结构化输出。
-- **混合记忆检索**：关键词/IDF + embedding 余弦相似度，缓存于 `memory_embeddings` 表，失败自动回退关键词。
+- **记忆系统 2.0**：中文 bigram + 关键词/IDF + 标签/模糊匹配 + embedding 余弦相似度混合检索；Token 预算上下文注入；幂等 TTL 衰减与置顶保护；按会话指纹去重自动提取；面板支持搜索/筛选/排序/编辑/置顶；主进程共享格式校验与原子写入，失败自动回退关键词。
 - **`.metona` v3 备份**：可选密码，PBKDF2 + AES-256-GCM；旧版 v1/v2 备份不再支持导入。
 - **消息朗读**：Web Speech API 本地朗读，预留 Ollama speech 适配。
 - **更新检查**：启动后异步检查 GitHub Release，只提示，不静默安装。
 
 > [!WARNING]
-> **0.18.51** 核心运行时防护：非法 num_ctx 回退默认；metrics 严格 runId 归属；轨迹降级存储遇非数组自动重建；MEMORY.md 校验重复 ID 且 ID 生成不冲突；会话摘要备份恢复过滤规范化且短文本不加省略号。可直接覆盖 0.18.50。
+> **0.19.0** 重大版本：Memory v2 深度改版。新增共享 MEMORY.md 格式模块（主进程严格校验 + 原子写入）、混合检索与 Token 预算注入、幂等 TTL 衰减与置顶保护、编辑/置顶/搜索/筛选/排序记忆面板、记忆工具 update 动作、自动提取会话去重与记忆生命周期开关。兼容 0.18.x 设置与 MEMORY.md 旧格式，可直接覆盖 0.18.51。
 
 ## 界面预览
 
@@ -75,11 +75,11 @@
 
 | 平台 | 产物 | 说明 |
 |---|---|---|
-| Windows x64 | `Metona.Ollama.Setup.v0.18.51.exe` | NSIS 安装包；未签名，SmartScreen 可能提示 |
-| Linux x64 | `Metona.Ollama.v0.18.51-x86_64.AppImage` | 免安装，`chmod +x` 后运行 |
-| Linux x64 | `metona-ollama_0.18.51_amd64.deb` | Debian / Ubuntu 安装包 |
-| macOS x64 | `Metona.Ollama.v0.18.51-mac-x64.zip` | 未签名、未公证 |
-| macOS arm64 | `Metona.Ollama.v0.18.51-mac-arm64.zip` | Apple Silicon |
+| Windows x64 | `Metona.Ollama.Setup.v0.19.0.exe` | NSIS 安装包；未签名，SmartScreen 可能提示 |
+| Linux x64 | `Metona.Ollama.v0.19.0-x86_64.AppImage` | 免安装，`chmod +x` 后运行 |
+| Linux x64 | `metona-ollama_0.19.0_amd64.deb` | Debian / Ubuntu 安装包 |
+| macOS x64 | `Metona.Ollama.v0.19.0-mac-x64.zip` | 未签名、未公证 |
+| macOS arm64 | `Metona.Ollama.v0.19.0-mac-arm64.zip` | Apple Silicon |
 
 每个 Release 附带 `SHA256SUMS.txt`。macOS 首次打开如被拦截，可在“系统设置 → 隐私与安全性”中允许，或执行：
 
@@ -170,7 +170,7 @@ OLLAMA_HOST=0.0.0.0:11434 ollama serve
 | 13 | `web_fetch` | 网页正文提取，必要时回退浏览器 |
 | 14 | `browser` | `action: open/extract/screenshot/click/type/scroll/wait/evaluate/close` |
 | 15 | `git` | status/log/diff/add/commit/push 等 16 个子命令 |
-| 16 | `memory` | search/add/replace/remove/remove_batch/read_all |
+| 16 | `memory` | search/add/replace/update/remove/remove_batch/read_all |
 | 17 | `session` | `action: list \| read` |
 | 18 | `spawn_task` | 子代理委派 |
 
@@ -256,15 +256,15 @@ npm start
 ## 发布
 
 ```bash
-git tag v0.18.51
-git push origin v0.18.51
+git tag v0.19.0
+git push origin v0.19.0
 ```
 
 GitHub Actions 会构建 Windows / Linux / macOS 产物，生成 `SHA256SUMS.txt` 并创建 Release。发布流程见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#发布)。
 
 ## Roadmap
 
-- **0.19**：TS 7.1 评估、更多 Ollama speech 能力、Provider 配置导入/导出。
+- **0.20**：TS 7.1 评估、更多 Ollama speech 能力、Provider 配置导入/导出。
 - **后续**：可选签名/公证、增量更新、跨设备同步（需单独隐私设计）。
 
 > 0.18.0 已移除 Plan Mode；后续如需“先规划后执行”，将以普通 Agent 提示词策略实现，不再引入并行状态机。

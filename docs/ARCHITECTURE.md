@@ -1,4 +1,4 @@
-# 架构说明（0.18.51）
+# 架构说明（0.19.0）
 
 ## 1. 分层
 
@@ -58,6 +58,11 @@ src/renderer/services/agent/
 src/renderer/services/context/
   tokenizer.ts  builder.ts  compressor.ts  metrics.ts
   session-summary.ts  checkpoint.ts  types.ts
+src/renderer/services/memory/
+  search.ts     # 记忆混合检索、Token 预算上下文格式化
+  lifecycle.ts  # 去重、容量清理、幂等 TTL 衰减、统计
+src/shared/
+  memory-format.ts   # MEMORY.md v2 解析/序列化/严格校验（主进程 + 渲染进程共用）
 src/renderer/services/tools/
   catalog.ts  validate.ts  format.ts  analytics.ts
 src/renderer/services/workspace-state.ts  # 无 UI 依赖的工作空间路径
@@ -120,6 +125,13 @@ INIT → THINKING → PARSING → EXECUTING → OBSERVING
 - 最大输出 Token：Ollama `options.num_predict`；OpenAI `max_tokens` / `max_completion_tokens`；Anthropic `max_tokens`。
 - 滑动窗口 + LLM 结构化 JSON 摘要。
 - 压缩/记忆提取使用 `format` JSON Schema。
+- 记忆系统 2.0（0.19）：
+  - `src/shared/memory-format.ts` 是 MEMORY.md 格式的单一权威：兼容 0.18 旧条目头，支持可选 `created/updated/pinned/decay/hits/last` 元数据；严格校验重复 ID、畸形标题、未知字段、越界 importance/tags/内容长度与 500 条上限。
+  - 主进程 `memory:write` 写入前再次严格校验并原子替换（临时文件 + rename）；`memory:init` 对非法文件使用 `.bak-<ts>` 备份后重建。
+  - 检索：中文 bigram + Latin 分词、IDF、标签/短语/模糊匹配；rule / preference / pinned 全局注入；可选 embedding 混合分数；`formatMemoryContext` 支持 Token 预算并按优先级裁剪，注入前清理控制字符与伪造工具边界。
+  - 生命周期：TTL 使用 `decayStep` 记录已应用步数（幂等）；pinned 免疫衰减/清理；容量清理综合重要性、年龄与访问频率；`updateEntryById` / `setEntryPinned` / `memory update` 支持编辑与置顶。
+  - 自动提取按会话记录对话指纹，避免同一对话重复调用 LLM；`memoryAutoExtract` / `memoryTTLEnabled` 可在设置中开关。
+  - 记忆缓存按 epoch 失效：工作空间切换或备份恢复后忽略旧访问统计写回；写入串行化并清理 embedding 缓存；主 Agent 记忆写操作不命中工具缓存并在成功后清理 memory 工具缓存。
 
 上下文预算（0.18.11）：
 
@@ -180,6 +192,7 @@ Harness 提示词分层（0.18.9）：
 - 消息附件持久化文件内容/API 内容；删除/清空/导入重置消息追踪；写类 git 独占批次；记忆访问统计只记录返回项。
 - 压缩哈希使用完整内容；消息合并保留图片/thinking/tool_name；非法 numCtx 安全返回；无 system 输入不再生成空 system；每次 run 重置 token 趋势。
 - 非法 num_ctx 回退默认；metrics 严格 runId 归属；轨迹降级存储重建非数组；MEMORY.md 校验重复 ID 且 ID 不冲突；摘要备份恢复规范化。
+- 0.19.0 Memory v2：共享格式严格校验 + 主进程原子写入；Token 预算注入；幂等 TTL + 置顶保护；搜索/筛选/编辑/置顶记忆面板；会话去重自动提取；记忆生命周期设置；备份恢复格式校验与缓存失效。
 
 ## 5. 工具系统
 

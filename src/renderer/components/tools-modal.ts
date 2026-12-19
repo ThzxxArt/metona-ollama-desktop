@@ -40,7 +40,7 @@ const TOOL_DESCRIPTIONS: Record<string, string> = {
   web_fetch: '抓取网页正文，必要时回退浏览器渲染',
   browser: '浏览器控制（open/extract/screenshot/click/type/scroll/wait/evaluate/close）',
   git: 'Git 操作（status/log/diff/add/commit/push 等）',
-  memory: '读写工作空间 MEMORY.md（search/add/replace/remove/read_all）',
+  memory: '读写工作空间 MEMORY.md（search/add/replace/update/remove/read_all）',
   session: '读取历史会话（action: list | read）',
   spawn_task: '委派子代理独立执行任务',
 };

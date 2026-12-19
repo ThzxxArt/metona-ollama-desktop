@@ -80,6 +80,9 @@ import {
   deleteToolCache,
   affectsWorkspace,
   invalidatePathCaches,
+  invalidateMemoryToolCaches,
+  isCacheableToolCall,
+  isMemoryMutationAction,
 } from './agent/tool-planning.js';
 import { buildToolResultEnvelope } from './tool-result-envelope.js';
 
@@ -185,8 +188,9 @@ async function handleExecuting(
   const executeSingleToolInner = async (call: ToolCall): Promise<[ToolCallRecord, string | null]> => {
     const cacheKey = getToolCacheKey(call.function.name, call.function.arguments);
 
-    // 副作用工具绝不能命中缓存，否则同轮重复 write_file/run_command 会被跳过。
-    if (!SIDE_EFFECT_TOOLS.has(call.function.name)) {
+    // 副作用工具与记忆写操作绝不能命中缓存，否则同轮重复 write_file/run_command/memory add 会被跳过。
+    const cacheableCall = isCacheableToolCall(call.function.name, call.function.arguments);
+    if (cacheableCall) {
       const cachedEntry = getToolCache(cacheKey);
       if (cachedEntry && isCacheValid(call.function.name, cachedEntry.timestamp)) {
         logInfo(`工具缓存命中: ${call.function.name}`);
@@ -362,7 +366,7 @@ async function handleExecuting(
         return [{
           name: call.function.name, arguments: call.function.arguments,
           result, status: 'success' as const, timestamp: Date.now(), durationMs: Date.now() - executionStartedAt
-        }, !SIDE_EFFECT_TOOLS.has(call.function.name) ? cacheKey : null];
+        }, cacheableCall ? cacheKey : null];
       }
 
       const errMsg = result.error || '工具执行失败';
@@ -370,7 +374,7 @@ async function handleExecuting(
       logToolResult(call.function.name, false, errMsg);
 
       const classifiedError = classifyError(errMsg);
-      const isSideEffect = SIDE_EFFECT_TOOLS.has(call.function.name);
+      const isSideEffect = SIDE_EFFECT_TOOLS.has(call.function.name) || isMemoryMutationAction(call.function.name, call.function.arguments);
       const maxRetries = Math.min(classifiedError.maxRetries ?? MAX_RETRIES, MAX_RETRIES);
       const shouldRetry = !isSideEffect && classifiedError.shouldRetry && retry < maxRetries;
 
@@ -485,6 +489,16 @@ async function handleExecuting(
         const removed = invalidatePathCaches();
         if (removed > 0) {
           logInfo(`工具缓存失效: ${record.name} 修改工作区，清理 ${removed} 条路径缓存`);
+        }
+      }
+      if (
+        !isAborted(ctx.runId) &&
+        record.status === 'success' &&
+        isMemoryMutationAction(record.name, record.arguments)
+      ) {
+        const removed = invalidateMemoryToolCaches();
+        if (removed > 0) {
+          logInfo(`记忆缓存失效: ${record.name} 修改 MEMORY.md，清理 ${removed} 条记忆工具缓存`);
         }
       }
 

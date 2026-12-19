@@ -1,4 +1,4 @@
-# 测试指南（0.18.51）
+# 测试指南（0.19.0）
 
 ## 1. 分层
 
@@ -51,6 +51,8 @@
 | 回归 | 文件内容持久化、会话追踪重置、写类 git 独占批次、记忆访问统计、错误模式 LRU                                               | `tests/renderer-chat-db.test.ts`、`tests/agent-tool-planning.test.ts`、`tests/memory-service.test.ts`、`tests/agent-safety.test.ts` |
 | 回归 | 压缩哈希完整性、消息合并保真、numCtx 防护、空 system 省略、token 趋势重置                                                   | `tests/context-branches.test.ts`、`tests/context-modules.test.ts`、`tests/agent-states.test.ts` |
 | 回归 | 非法 num_ctx 回退、metrics runId、轨迹降级存储、记忆重复 ID/ID 冲突、摘要恢复规范化                                         | `tests/ui-components.test.ts`、`tests/agent-services.test.ts`、`tests/memory-service-io.test.ts`、`tests/context-modules.test.ts` |
+| 回归 | Memory v2 共享格式严格校验与主进程原子写入拒绝非法 MEMORY.md                                                              | `tests/memory-v2.test.ts`、`tests/ipc-memory.test.ts`     |
+| 回归 | 记忆混合检索、Token 预算注入、幂等 TTL / 置顶保护、编辑/搜索/筛选面板、自动提取会话去重、生命周期设置与备份格式校验        | `tests/memory-v2.test.ts`、`tests/ui-components-panels.test.ts`、`tests/agent-tool-registry.test.ts`、`tests/agent-tool-planning.test.ts` |
 | E2E  | Playwright Electron：设置、连接、工具面板                                                                               | `tests/e2e/*.spec.ts`                                     |
 
 ## 2. 常用命令
@@ -74,12 +76,12 @@ xvfb-run -a npm run test:e2e
 
 ## 3. 当前基线
 
-- 测试文件：94
+- 测试文件：95
 - E2E 文件：2（`tests/e2e/app.spec.ts` 与 `tests/e2e/layout.spec.ts`）
-- 通过：2129（2 skipped，均为平台条件跳过）
+- 通过：2156（2 skipped，均为平台条件跳过）
 - 跳过：2
-- 单元覆盖率（全仓 `src/**/*.ts`）：statements 94.34% / branches 85.43% / functions 94.97% / lines 95.67%
-- E2E 合并后覆盖率：statements 97.86% / branches 86.65% / functions 95.62% / lines 98.20%
+- 单元覆盖率（全仓 `src/**/*.ts`）：statements 94.30% / branches 85.27% / functions 95.18% / lines 95.69%
+- E2E 合并后覆盖率：statements 97.92% / branches 86.53% / functions 95.81% / lines 98.24%
 
 ## 4. 覆盖率门槛
 

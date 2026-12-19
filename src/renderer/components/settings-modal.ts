@@ -450,7 +450,23 @@ export function initSettingsModal(): void {
   }, 500);
   document.querySelector('#inputLoopWatchdog')!.addEventListener('input', saveLoopWatchdog);
 
-  // ── 混合记忆检索（关键词 + embedding）──
+  // ── 混合记忆检索（关键词 + embedding）与记忆生命周期设置 ──
+  const toggleMemoryAutoExtract = document.querySelector('#toggleMemoryAutoExtract') as HTMLInputElement | null;
+  toggleMemoryAutoExtract?.addEventListener('change', async () => {
+    const db = state.get<ChatDB | null>(KEYS.DB);
+    const enabled = toggleMemoryAutoExtract.checked;
+    state.set('memoryAutoExtract', enabled);
+    if (db) await db.saveSetting('memoryAutoExtract', enabled);
+    logSetting('自动记忆提取', enabled ? '启用' : '关闭');
+  });
+  const toggleMemoryTTL = document.querySelector('#toggleMemoryTTL') as HTMLInputElement | null;
+  toggleMemoryTTL?.addEventListener('change', async () => {
+    const db = state.get<ChatDB | null>(KEYS.DB);
+    const enabled = toggleMemoryTTL.checked;
+    state.set('memoryTTLEnabled', enabled);
+    if (db) await db.saveSetting('memoryTTLEnabled', enabled);
+    logSetting('记忆生命周期管理', enabled ? '启用' : '关闭');
+  });
   const toggleMemoryEmbedding = document.querySelector('#toggleMemoryEmbedding') as HTMLInputElement | null;
   const selectMemoryEmbeddingModel = document.querySelector('#selectMemoryEmbeddingModel') as HTMLSelectElement | null;
   toggleMemoryEmbedding?.addEventListener('change', async () => {

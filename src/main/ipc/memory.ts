@@ -1,6 +1,6 @@
 /**
  * MEMORY.md 专用 IPC（绕过路径白名单，仅限工作空间 MEMORY.md）。
- * 所有通道均经过发送方校验与入参校验。
+ * 所有通道均经过发送方校验与入参校验；写入前使用共享格式校验并原子替换。
  */
 
 import * as fs from 'fs';
@@ -9,40 +9,29 @@ import { z } from 'zod';
 import { sendLog } from './shared.js';
 import { handleTrusted, parseArgs } from './register.js';
 import { getWorkspaceDir } from '../workspace.js';
-
-const MEMORY_TEMPLATE = `# METONA MEMORY
-> ⚠️ 此文件由 memory 工具自动管理，严禁手动编辑
-> 元数据格式: ## [类型] | id: [ID] | importance: [1-10] | tags: [tag1, tag2, ...]
-> 条目内容紧跟元数据行，直到下一个 ## 或文件末尾
-
-`;
+import { MEMORY_FILE_HEADER, MEMORY_FILE_NAME, validateMemoryMd } from '../../shared/memory-format.js';
 
 const memoryContentSchema = z.string().max(5 * 1024 * 1024);
 const reasonSchema = z.string().max(200).optional();
 
-function validateMemoryContent(content: string): boolean {
-  if (!content || !content.trim()) return false;
-  const lines = content.split('\n');
-  if (lines[0]?.trim() !== '# METONA MEMORY') return false;
-
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith('>')) continue;
-    const match = trimmed.match(
-      /^##\s+(fact|preference|rule)\s*\|\s*id:\s*(mem_\d{8}_\d{3})\s*\|\s*importance:\s*(\d{1,2})\s*\|\s*tags:\s+(.+?)(?:\s*\|\s*hits:\s*(\d+)\s*\|\s*last:\s*(\d+))?\s*$/i,
-    );
-    if (match) {
-      const importance = parseInt(match[3], 10);
-      if (importance < 1 || importance > 10) return false;
-      if (!match[4]?.trim()) return false;
+async function atomicWriteFile(filePath: string, content: string): Promise<void> {
+  const tmpPath = `${filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  try {
+    await fs.promises.writeFile(tmpPath, content, 'utf-8');
+    await fs.promises.rename(tmpPath, filePath);
+  } catch (err) {
+    try {
+      await fs.promises.unlink(tmpPath);
+    } catch {
+      /* 清理临时文件失败不覆盖原始错误 */
     }
+    throw err;
   }
-  return true;
 }
 
 export function registerMemoryIPC(): void {
   handleTrusted('memory:read', async () => {
-    const memoryPath = path.join(getWorkspaceDir(), 'MEMORY.md');
+    const memoryPath = path.join(getWorkspaceDir(), MEMORY_FILE_NAME);
     try {
       if (!fs.existsSync(memoryPath)) return { success: true, content: '' };
       const content = await fs.promises.readFile(memoryPath, 'utf-8');
@@ -56,7 +45,7 @@ export function registerMemoryIPC(): void {
     const content = parseArgs(memoryContentSchema, rawContent);
     const reason = rawReason === undefined ? undefined : parseArgs(reasonSchema, rawReason);
     const wsDir = getWorkspaceDir();
-    const memoryPath = path.join(wsDir, 'MEMORY.md');
+    const memoryPath = path.join(wsDir, MEMORY_FILE_NAME);
     const reasonTag = reason ? `（${reason}）` : '';
     try {
       if (!fs.existsSync(wsDir)) await fs.promises.mkdir(wsDir, { recursive: true });
@@ -65,7 +54,12 @@ export function registerMemoryIPC(): void {
         sendLog('info', '🧠 memory:write', `MEMORY.md 已清空${reasonTag}`);
         return { success: true };
       }
-      await fs.promises.writeFile(memoryPath, content, 'utf-8');
+      const validation = validateMemoryMd(content);
+      if (!validation.valid) {
+        sendLog('warn', '🧠 memory:write 被拒绝', `格式校验失败: ${validation.error || '未知错误'}${reasonTag}`);
+        return { success: false, error: `MEMORY.md 格式校验失败: ${validation.error || '未知错误'}` };
+      }
+      await atomicWriteFile(memoryPath, content);
       sendLog('success', '🧠 memory:write', `MEMORY.md 已写入 (${content.length} 字符)${reasonTag}`);
       return { success: true };
     } catch (err) {
@@ -77,7 +71,7 @@ export function registerMemoryIPC(): void {
   // 备份恢复专用：把现有 MEMORY.md 复制为 MEMORY.md.bak-<ts>，不修改原文件
   handleTrusted('memory:backup', async () => {
     const wsDir = getWorkspaceDir();
-    const memoryPath = path.join(wsDir, 'MEMORY.md');
+    const memoryPath = path.join(wsDir, MEMORY_FILE_NAME);
     try {
       if (!fs.existsSync(memoryPath)) return { success: true, existed: false };
       const bakPath = `${memoryPath}.bak-${Date.now()}`;
@@ -92,7 +86,7 @@ export function registerMemoryIPC(): void {
 
   handleTrusted('memory:init', async () => {
     const wsDir = getWorkspaceDir();
-    const memoryPath = path.join(wsDir, 'MEMORY.md');
+    const memoryPath = path.join(wsDir, MEMORY_FILE_NAME);
     const result: { action: string; existed: boolean; valid: boolean; backedUp?: string } = {
       action: '',
       existed: false,
@@ -109,22 +103,23 @@ export function registerMemoryIPC(): void {
       result.existed = exists;
 
       if (!exists) {
-        await fs.promises.writeFile(memoryPath, MEMORY_TEMPLATE, 'utf-8');
+        await atomicWriteFile(memoryPath, MEMORY_FILE_HEADER);
         result.action = 'created';
         sendLog('success', '🧠 MEMORY.md 已创建', `路径: ${memoryPath}`);
       } else {
         const content = await fs.promises.readFile(memoryPath, 'utf-8');
-        result.valid = validateMemoryContent(content);
+        const validation = validateMemoryMd(content);
+        result.valid = validation.valid;
         if (!result.valid) {
-          const bakPath = memoryPath + '.bak';
+          const bakPath = `${memoryPath}.bak-${Date.now()}`;
           await fs.promises.copyFile(memoryPath, bakPath);
           result.backedUp = bakPath;
-          await fs.promises.writeFile(memoryPath, MEMORY_TEMPLATE, 'utf-8');
+          await atomicWriteFile(memoryPath, MEMORY_FILE_HEADER);
           result.action = 'recreated';
           sendLog(
             'warn',
             '🧠 MEMORY.md 格式不符合规范，已备份并重建',
-            `原文件 → ${bakPath} | 新文件已创建: ${memoryPath}`,
+            `原因: ${validation.error || '未知'} | 原文件 → ${bakPath} | 新文件已创建: ${memoryPath}`,
           );
         } else {
           result.action = 'valid';

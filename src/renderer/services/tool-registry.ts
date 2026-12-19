@@ -168,7 +168,17 @@ export async function executeTool(toolName: string, args: Record<string, unknown
   try {
     // 内存工具（不走 IPC，直接处理 MEMORY.md）
     if (toolName === 'memory') {
-      const { search, addEntry, replaceEntry, removeEntry, removeEntries, loadAllEntries, DuplicateEntryError } = await import('./memory-service.js');
+      const {
+        search,
+        addEntry,
+        replaceEntry,
+        updateEntry,
+        updateEntryById,
+        removeEntry,
+        removeEntries,
+        loadAllEntries,
+        DuplicateEntryError,
+      } = await import('./memory-service.js');
       const action = args.action as string;
       switch (action) {
         case 'search': {
@@ -213,6 +223,34 @@ const results = await search(query, limit);
           logToolResult('memory', result.success, result.message);
           return { success: result.success, action, ...(result.success ? {} : { error: result.message }), message: result.message };
         }
+        case 'update': {
+          const id = typeof args.id === 'string' ? args.id.trim() : '';
+          const oldText = String(args.old_text || '');
+          const patch: import('./memory-service.js').MemoryUpdatePatch = {};
+          if (typeof args.type === 'string') patch.type = args.type as 'fact' | 'preference' | 'rule';
+          if (typeof args.content === 'string') patch.content = args.content;
+          if (args.importance !== undefined) {
+            const rawImportance = Number(args.importance);
+            if (!Number.isFinite(rawImportance)) {
+              return { success: false, error: 'importance 必须为 1-10 的整数' };
+            }
+            patch.importance = Math.min(10, Math.max(1, Math.round(rawImportance)));
+          }
+          if (Array.isArray(args.tags)) patch.tags = args.tags.map(String);
+          if (typeof args.pinned === 'boolean') patch.pinned = args.pinned;
+          if (!id && !oldText) return { success: false, error: 'update 操作需要 id 或 old_text 参数' };
+          if (Object.keys(patch).length === 0) {
+            return { success: false, error: 'update 至少需要提供一个修改字段（type/content/importance/tags/pinned）' };
+          }
+          const result = id ? await updateEntryById(id, patch) : await updateEntry(oldText, patch);
+          logToolResult('memory', result.success, result.message);
+          return {
+            success: result.success,
+            action,
+            ...(result.success ? { entry: result.entry } : { error: result.message }),
+            message: result.message,
+          };
+        }
         case 'remove': {
           const oldText = String(args.old_text || '');
           const result = await removeEntry(oldText);
@@ -243,7 +281,7 @@ const results = await search(query, limit);
           };
         }
         default:
-          return { success: false, error: `未知操作: ${action}。支持: search / add / replace / remove / remove_batch / read_all` };
+          return { success: false, error: `未知操作: ${action}。支持: search / add / replace / update / remove / remove_batch / read_all` };
       }
     }
     if (toolName === 'session') {

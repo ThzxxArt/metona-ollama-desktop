@@ -27,6 +27,9 @@ import {
   isDuplicateCall,
   affectsWorkspace,
   invalidatePathCaches,
+  invalidateMemoryToolCaches,
+  isCacheableToolCall,
+  isMemoryMutationAction,
 } from '../src/renderer/services/agent/tool-planning.js';
 import type { ToolCall } from '../src/renderer/types.js';
 
@@ -48,7 +51,7 @@ afterEach(() => {
 
 describe('getAdjustedToolTimeout', () => {
   it('按工具类型返回基础超时', () => {
-    expect(getAdjustedToolTimeout('memory', {})).toBe(5_000);
+    expect(getAdjustedToolTimeout('memory', {})).toBe(30_000);
     expect(getAdjustedToolTimeout('read_file', {})).toBe(60_000);
     expect(getAdjustedToolTimeout('unknown_tool', {})).toBe(60_000);
   });
@@ -414,6 +417,22 @@ describe('工具缓存失效 — 工作区写操作', () => {
       timestamp: Date.now(),
     });
     expect(invalidatePathCaches()).toBe(0);
+  });
+
+  it('记忆写操作不可缓存，清理时只删除 memory 缓存', () => {
+    expect(isMemoryMutationAction('memory', { action: 'add' })).toBe(true);
+    expect(isMemoryMutationAction('memory', { action: 'search' })).toBe(false);
+    expect(isCacheableToolCall('memory', { action: 'search' })).toBe(true);
+    expect(isCacheableToolCall('memory', { action: 'update' })).toBe(false);
+    expect(isCacheableToolCall('write_file', {})).toBe(false);
+
+    const memoryKey = getToolCacheKey('memory', { action: 'read_all' });
+    const webKey = getToolCacheKey('web_search', { query: 'x' });
+    setToolCache(memoryKey, { result: { success: true }, timestamp: Date.now() });
+    setToolCache(webKey, { result: { success: true }, timestamp: Date.now() });
+    expect(invalidateMemoryToolCaches()).toBe(1);
+    expect(getToolCache(memoryKey)).toBeUndefined();
+    expect(getToolCache(webKey)).toBeDefined();
   });
 });
 

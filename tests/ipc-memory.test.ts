@@ -125,4 +125,30 @@ describe('IPC memory', () => {
     const result = (await invoke('memory:init')) as { success: boolean; action: string };
     expect(result).toMatchObject({ success: true, action: 'created' });
   });
+
+  it('write 拒绝非法格式与重复 ID，并接受 v2 元数据', async () => {
+    const p = path.join(tmpDir, 'MEMORY.md');
+    const valid =
+      '# METONA MEMORY\n\n## fact | id: mem_20260101_001 | importance: 8 | tags: a | created: 1700000000000 | updated: 1700000001000 | pinned: true\n内容\n';
+    await expect(invoke('memory:write', valid, 'v2')).resolves.toEqual({ success: true });
+    expect(fs.readFileSync(p, 'utf-8')).toContain('pinned: true');
+
+    const invalid = '# METONA MEMORY\n\n## fact | id: mem_20260101_001 | importance: 99 | tags: a\n内容\n';
+    const bad = (await invoke('memory:write', invalid, 'bad')) as { success: boolean; error?: string };
+    expect(bad.success).toBe(false);
+    expect(bad.error).toContain('格式校验失败');
+    expect(fs.readFileSync(p, 'utf-8')).toBe(valid);
+
+    const duplicate =
+      '# METONA MEMORY\n\n## fact | id: mem_20260101_001 | importance: 5 | tags: a\n甲\n## fact | id: mem_20260101_001 | importance: 5 | tags: b\n乙\n';
+    await expect(invoke('memory:write', duplicate)).resolves.toMatchObject({ success: false });
+  });
+
+  it('init 校验 v2 元数据并通过', async () => {
+    fs.writeFileSync(
+      path.join(tmpDir, 'MEMORY.md'),
+      '# METONA MEMORY\n\n## rule | id: mem_20260101_001 | importance: 9 | tags: r | pinned: true | decay: 2\n规则\n',
+    );
+    await expect(invoke('memory:init')).resolves.toMatchObject({ success: true, action: 'valid', valid: true });
+  });
 });

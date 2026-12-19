@@ -30,6 +30,8 @@ const hoisted = vi.hoisted(() => ({
   addMCPServer: vi.fn(async () => {}),
   loadAllEntries: vi.fn(async () => [] as Array<Record<string, unknown>>),
   addEntry: vi.fn(async () => ({})),
+  updateEntryById: vi.fn(async () => ({ success: true, message: '已更新' })),
+  setEntryPinned: vi.fn(async () => ({ success: true, message: '已更新' })),
   removeEntryById: vi.fn(async () => ({ success: true, message: 'ok' })),
   initMemoryFile: vi.fn(async () => ({ action: 'ok' })),
   getMetricsHistory: vi.fn(() => [] as Array<Record<string, unknown>>),
@@ -148,6 +150,8 @@ vi.mock('../src/renderer/services/tool-registry.js', () => ({
 vi.mock('../src/renderer/services/memory-service.js', () => ({
   loadAllEntries: hoisted.loadAllEntries,
   addEntry: hoisted.addEntry,
+  updateEntryById: hoisted.updateEntryById,
+  setEntryPinned: hoisted.setEntryPinned,
   removeEntryById: hoisted.removeEntryById,
   initMemoryFile: hoisted.initMemoryFile,
   DuplicateEntryError: class DuplicateEntryError extends Error {
@@ -638,6 +642,20 @@ describe('settings-modal 参数保存', () => {
     await new Promise((r) => setTimeout(r, 10));
     expect(state.get('memoryEmbeddingModel')).toBe('nomic');
     expect(hoisted.saveSetting).toHaveBeenCalledWith('memoryEmbeddingModel', 'nomic');
+
+    const autoExtract = el<HTMLInputElement>('#toggleMemoryAutoExtract');
+    autoExtract.checked = false;
+    autoExtract.dispatchEvent(new Event('change'));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(state.get('memoryAutoExtract')).toBe(false);
+    expect(hoisted.saveSetting).toHaveBeenCalledWith('memoryAutoExtract', false);
+
+    const ttlToggle = el<HTMLInputElement>('#toggleMemoryTTL');
+    ttlToggle.checked = false;
+    ttlToggle.dispatchEvent(new Event('change'));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(state.get('memoryTTLEnabled')).toBe(false);
+    expect(hoisted.saveSetting).toHaveBeenCalledWith('memoryTTLEnabled', false);
 
     const updates = el<HTMLInputElement>('#toggleCheckUpdates');
     updates.checked = false;
@@ -1156,6 +1174,114 @@ describe('memory-modal', () => {
     el('#btnAddMemoryLg').click();
     await new Promise((r) => setTimeout(r, 20));
     expect(hoisted.toast).toHaveBeenCalledWith('添加失败: disk full', 'error');
+  });
+
+  it('搜索、类型筛选、排序与统计条', async () => {
+    hoisted.loadAllEntries.mockResolvedValue([
+      memoryEntry('mem_1', 'rule', '规则必须使用中文', 9, ['语言']),
+      memoryEntry('mem_2', 'preference', '偏好深色主题', 6, ['主题']),
+      memoryEntry('mem_3', 'fact', '用户使用 Rust 开发', 8, ['rust']),
+    ]);
+    await openMemoryModal();
+    expect(el('#memoryStatsBar').textContent).toContain('共 3 条');
+
+    const search = el<HTMLInputElement>('#memorySearchInput');
+    search.value = 'rust';
+    search.dispatchEvent(new Event('input'));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(el('#memoryListSimple').textContent).toContain('用户使用 Rust 开发');
+    expect(el('#memoryListSimple').textContent).not.toContain('偏好深色主题');
+
+    search.value = '不存在的关键词';
+    search.dispatchEvent(new Event('input'));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(el('#memoryListSimple').textContent).toContain('未找到匹配的记忆');
+
+    search.value = '';
+    search.dispatchEvent(new Event('input'));
+    const filter = el<HTMLSelectElement>('#memoryTypeFilter');
+    filter.value = 'rule';
+    filter.dispatchEvent(new Event('change'));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(el('#memoryListSimple').textContent).toContain('规则必须使用中文');
+    expect(el('#memoryListSimple').textContent).not.toContain('用户使用 Rust 开发');
+
+    filter.value = 'all';
+    filter.dispatchEvent(new Event('change'));
+    const sort = el<HTMLSelectElement>('#memorySort');
+    sort.value = 'importance';
+    sort.dispatchEvent(new Event('change'));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(el('#memoryListSimple').textContent).toContain('规则必须使用中文');
+    expect(el('#memoryFooterSimple').textContent).toContain('共 3 条记忆');
+    // 恢复默认分组，避免影响后续测试
+    sort.value = 'group';
+    sort.dispatchEvent(new Event('change'));
+    await new Promise((r) => setTimeout(r, 10));
+    closeMemoryModal();
+  });
+
+  it('置顶与编辑记忆：成功、取消与失败提示', async () => {
+    hoisted.loadAllEntries.mockResolvedValue([
+      memoryEntry('mem_1', 'fact', '原内容', 5, ['旧标签']),
+      memoryEntry('mem_2', 'fact', '第二条', 4, []),
+    ]);
+    await openMemoryModal();
+    hoisted.setEntryPinned.mockResolvedValueOnce({ success: true, message: '已更新' });
+    (el('#memoryListSimple .memory-item-pin') as HTMLElement).click();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(hoisted.setEntryPinned).toHaveBeenCalledWith('mem_1', true);
+    expect(hoisted.toast).toHaveBeenCalledWith('已置顶记忆', 'success', 1500);
+
+    hoisted.setEntryPinned.mockResolvedValueOnce({ success: false, message: 'db busy' });
+    (el('#memoryListSimple .memory-item-pin') as HTMLElement).click();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(hoisted.toast).toHaveBeenCalledWith('更新置顶失败: db busy', 'error');
+
+    hoisted.showPrompt
+      .mockResolvedValueOnce('rule')
+      .mockResolvedValueOnce('新的内容')
+      .mockResolvedValueOnce('7')
+      .mockResolvedValueOnce('标签A, 标签B');
+    hoisted.updateEntryById.mockResolvedValueOnce({ success: true, message: '已更新' });
+    (el('#memoryListSimple .memory-item-edit') as HTMLElement).click();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(hoisted.updateEntryById).toHaveBeenCalledWith('mem_1', {
+      type: 'rule',
+      content: '新的内容',
+      importance: 7,
+      tags: ['标签A', '标签B'],
+    });
+    expect(hoisted.toast).toHaveBeenCalledWith('记忆已更新', 'success', 1500);
+
+    hoisted.showPrompt.mockResolvedValueOnce('rule').mockResolvedValueOnce('   ');
+    (el('#memoryListSimple .memory-item-edit') as HTMLElement).click();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(hoisted.toast).toHaveBeenCalledWith('记忆内容不能为空', 'warning');
+
+    hoisted.showPrompt.mockResolvedValueOnce(null);
+    (el('#memoryListSimple .memory-item-edit') as HTMLElement).click();
+    await new Promise((r) => setTimeout(r, 10));
+
+    hoisted.showPrompt
+      .mockResolvedValueOnce('fact')
+      .mockResolvedValueOnce('失败内容')
+      .mockResolvedValueOnce('5')
+      .mockResolvedValueOnce('');
+    hoisted.updateEntryById.mockResolvedValueOnce({ success: false, message: '重复' });
+    (el('#memoryListSimple .memory-item-edit') as HTMLElement).click();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(hoisted.toast).toHaveBeenCalledWith('编辑失败: 重复', 'error');
+
+    hoisted.showPrompt
+      .mockResolvedValueOnce('fact')
+      .mockResolvedValueOnce('异常内容')
+      .mockResolvedValueOnce('5')
+      .mockResolvedValueOnce('');
+    hoisted.updateEntryById.mockRejectedValueOnce(new Error('disk full'));
+    (el('#memoryListSimple .memory-item-edit') as HTMLElement).click();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(hoisted.toast).toHaveBeenCalledWith('编辑失败: disk full', 'error');
   });
 });
 

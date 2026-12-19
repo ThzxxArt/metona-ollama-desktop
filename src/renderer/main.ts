@@ -424,16 +424,24 @@ async function init(): Promise<void> {
       initGlobalToolMode(globalMode);
     }
 
-    // ── 混合记忆检索设置 ──
+    // ── 混合记忆检索与记忆生命周期设置 ──
     {
       const memoryEmbeddingEnabled = await db.getSetting<boolean>('memoryEmbeddingEnabled', false);
       const memoryEmbeddingModel = await db.getSetting<string>('memoryEmbeddingModel', '');
+      const memoryAutoExtract = await db.getSetting<boolean>('memoryAutoExtract', true);
+      const memoryTTLEnabled = await db.getSetting<boolean>('memoryTTLEnabled', true);
       state.set('memoryEmbeddingEnabled', memoryEmbeddingEnabled);
       state.set('memoryEmbeddingModel', memoryEmbeddingModel);
+      state.set('memoryAutoExtract', memoryAutoExtract);
+      state.set('memoryTTLEnabled', memoryTTLEnabled);
       const toggle = document.querySelector('#toggleMemoryEmbedding') as HTMLInputElement | null;
       if (toggle) toggle.checked = memoryEmbeddingEnabled;
       const select = document.querySelector('#selectMemoryEmbeddingModel') as HTMLSelectElement | null;
       if (select && memoryEmbeddingModel) select.value = memoryEmbeddingModel;
+      const autoExtractToggle = document.querySelector('#toggleMemoryAutoExtract') as HTMLInputElement | null;
+      if (autoExtractToggle) autoExtractToggle.checked = memoryAutoExtract;
+      const ttlToggle = document.querySelector('#toggleMemoryTTL') as HTMLInputElement | null;
+      if (ttlToggle) ttlToggle.checked = memoryTTLEnabled;
     }
 
     // ── MCP 工具注册 ──
