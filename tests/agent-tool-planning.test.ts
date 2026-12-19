@@ -174,6 +174,36 @@ describe('hasPathDependency', () => {
     ).toBe(true);
   });
 
+  it('run_command 与任意工具都串行（命令可能影响任意路径）', () => {
+    expect(
+      hasPathDependency(call('run_command', { command: 'npm test' }), [call('write_file', { path: '/ws/a.txt' })]),
+    ).toBe(true);
+    expect(
+      hasPathDependency(call('write_file', { path: '/ws/a.txt' }), [call('run_command', { command: 'rm a.txt' })]),
+    ).toBe(true);
+    expect(hasPathDependency(call('read_file', { path: '/ws/a.txt' }), [call('run_command', { command: 'ls' })])).toBe(
+      true,
+    );
+  });
+
+  it('diff 的 path1/path2 参与读写依赖检测', () => {
+    expect(
+      hasPathDependency(call('diff', { mode: 'file_vs_git_head', path1: '/ws/a.txt' }), [
+        call('write_file', { path: '/ws/a.txt' }),
+      ]),
+    ).toBe(true);
+    expect(
+      hasPathDependency(call('write_file', { path: '/ws/a.txt' }), [
+        call('diff', { mode: 'file_vs_file', path1: '/ws/a.txt', path2: '/ws/b.txt' }),
+      ]),
+    ).toBe(true);
+    expect(
+      hasPathDependency(call('diff', { mode: 'file_vs_file', path1: '/ws/a.txt', path2: '/ws/b.txt' }), [
+        call('write_file', { path: '/ws/c.txt' }),
+      ]),
+    ).toBe(false);
+  });
+
   it('无关路径可并行', () => {
     expect(
       hasPathDependency(call('write_file', { path: '/ws/a.txt' }), [call('write_file', { path: '/other/b.txt' })]),

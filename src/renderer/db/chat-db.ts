@@ -12,6 +12,12 @@ interface VideoMeta {
   duration: number;
 }
 
+interface VideoFrame {
+  name: string;
+  base64: string;
+  timestampSeconds: number;
+}
+
 /** 容错解析数据库 JSON 字段：损坏时降级为空，避免整条会话加载失败。 */
 function parseJsonSafe<T>(raw: unknown): T | undefined {
   if (typeof raw !== 'string' || raw.length === 0) return undefined;
@@ -68,6 +74,9 @@ export class ChatDB {
         ...((msg as { _videos?: VideoMeta[] })._videos?.length && {
           videos: (msg as { _videos?: VideoMeta[] })._videos,
         }),
+        ...((msg as { _videoFrames?: VideoFrame[] })._videoFrames?.length && {
+          videoFrames: (msg as { _videoFrames?: VideoFrame[] })._videoFrames,
+        }),
         ...(msg.compressed && { compressed: true }),
       }),
       eval_count: msg.eval_count || null,
@@ -82,11 +91,17 @@ export class ChatDB {
   private _parseAttachments(raw: string | null): {
     files?: ChatFile[];
     videos?: Array<{ fileName: string; frameCount: number; duration: number }>;
+    videoFrames?: VideoFrame[];
     compressed?: boolean;
   } {
     try {
       const a = JSON.parse(raw || '{}');
-      return { files: a.files, videos: a.videos, compressed: a.compressed === true };
+      return {
+        files: a.files,
+        videos: a.videos,
+        videoFrames: Array.isArray(a.videoFrames) ? a.videoFrames : undefined,
+        compressed: a.compressed === true,
+      };
     } catch {
       return {};
     }
@@ -108,6 +123,7 @@ export class ChatDB {
       ...(att.compressed && { compressed: true as const }),
       ...(att.files?.length && { files: att.files }),
       ...(att.videos?.length && { _videos: att.videos }),
+      ...(att.videoFrames?.length && { _videoFrames: att.videoFrames }),
     };
   }
 
@@ -275,6 +291,9 @@ export class ChatDB {
             ...(m.files?.length && { files: m.files }),
             ...((m as { _videos?: VideoMeta[] })._videos?.length && {
               videos: (m as { _videos?: VideoMeta[] })._videos,
+            }),
+            ...((m as { _videoFrames?: VideoFrame[] })._videoFrames?.length && {
+              videoFrames: (m as { _videoFrames?: VideoFrame[] })._videoFrames,
             }),
             ...(m.compressed && { compressed: true }),
           }),

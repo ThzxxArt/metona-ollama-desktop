@@ -144,6 +144,8 @@
 > **0.18.46** fixes memory consistency and timeouts: failed MEMORY.md writes no longer pollute the cache, add/replace clone before persisting, clearAll clears embeddings, hits flush reads the latest cache, and disabled HTTP timeout is honored for video fetch. Upgrades in place from 0.18.45.
 >
 > **0.18.47** improves core scheduling/backup: relative/absolute and Windows-case path conflicts are detected, same-batch duplicate reads execute once, export failures are caught, declined settings no longer apply backup theme, and text tool args must be objects. Upgrades in place from 0.18.46.
+>
+> **0.18.48** fixes tool batches, sub-agents, and video attachments: `run_command` runs in its own batch, `diff` paths participate in dependencies, pre-aborted sub-agents skip the model, high-risk commands confirm once, and video frames persist/restore/import. Upgrades in place from 0.18.47.
 
 ## Screenshots
 
@@ -167,11 +169,11 @@ Get the latest packages from [Releases](https://github.com/ThzxxArt/metona-ollam
 
 | Platform | Artifact | Notes |
 |---|---|---|
-| Windows x64 | `Metona.Ollama.Setup.v0.18.47.exe` | NSIS; unsigned, SmartScreen may warn |
-| Linux x64 | `Metona.Ollama.v0.18.47-x86_64.AppImage` | Portable; `chmod +x` then run |
-| Linux x64 | `metona-ollama_0.18.47_amd64.deb` | Debian / Ubuntu |
-| macOS x64 | `Metona.Ollama.v0.18.47-mac-x64.zip` | Unsigned, not notarized |
-| macOS arm64 | `Metona.Ollama.v0.18.47-mac-arm64.zip` | Apple Silicon |
+| Windows x64 | `Metona.Ollama.Setup.v0.18.48.exe` | NSIS; unsigned, SmartScreen may warn |
+| Linux x64 | `Metona.Ollama.v0.18.48-x86_64.AppImage` | Portable; `chmod +x` then run |
+| Linux x64 | `metona-ollama_0.18.48_amd64.deb` | Debian / Ubuntu |
+| macOS x64 | `Metona.Ollama.v0.18.48-mac-x64.zip` | Unsigned, not notarized |
+| macOS arm64 | `Metona.Ollama.v0.18.48-mac-arm64.zip` | Apple Silicon |
 
 Each release includes `SHA256SUMS.txt`. On macOS, if Gatekeeper blocks the app:
 
@@ -335,8 +337,8 @@ Stack: Electron 45 · TypeScript 6.0 · Vite 8 · Vitest 5 · `node:sqlite` · z
 ## Release
 
 ```bash
-git tag v0.18.47
-git push origin v0.18.47
+git tag v0.18.48
+git push origin v0.18.48
 ```
 
 GitHub Actions builds Windows / Linux / macOS artifacts, writes `SHA256SUMS.txt`, and creates the release.

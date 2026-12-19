@@ -130,7 +130,10 @@ export async function executeSubAgent(
   // 监听主 Agent 的中止信号，联动中止子代理
   const mainAC = state.get<AbortController | null>(KEYS.ABORT_CONTROLLER);
   const onMainAbort = () => { subAgentAC.abort(); };
-  if (mainAC) {
+  if (mainAC?.signal.aborted) {
+    // 主 Agent 在子代理启动前已中止：立即中止，避免继续发起模型调用。
+    subAgentAC.abort();
+  } else if (mainAC) {
     mainAC.signal.addEventListener('abort', onMainAbort, { once: true });
   }
 
@@ -289,6 +292,7 @@ export async function executeSubAgent(
         // 工具执行前再次检查中止信号
         if (subAgentAC.signal.aborted) break;
 
+        let highRiskConfirmed = false;
         // 命令安全检查（统一策略）
         if (tc.name === 'run_command') {
           const cmdStr = String(tc.arguments?.command || '');
@@ -314,6 +318,7 @@ export async function executeSubAgent(
                 });
                 continue;
               }
+              highRiskConfirmed = true;
               if (subAgentAC.signal.aborted) break;
             }
           }
@@ -354,7 +359,7 @@ export async function executeSubAgent(
 
         // 确认管线：子代理的写类工具与主 Agent 共用确认机制，
         // 防止借道子代理绕过用户确认（无确认回调时默认拒绝）
-        if (options.needsConfirmation?.(tc.name)) {
+        if (!highRiskConfirmed && options.needsConfirmation?.(tc.name)) {
           const callObj: ToolCall = { type: 'function', function: { name: tc.name, arguments: tc.arguments } };
           const confirmed = options.confirmHandler ? await options.confirmHandler(callObj) : false;
           if (!confirmed) {

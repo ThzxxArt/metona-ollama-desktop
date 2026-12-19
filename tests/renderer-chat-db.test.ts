@@ -58,6 +58,25 @@ describe('ChatDB 桌面端仓储', () => {
     ]);
   });
 
+  it('saveSession 持久化视频帧附件', async () => {
+    db.getMessageIds.mockResolvedValueOnce([]);
+    const repo = new ChatDB();
+    await repo.saveSession(
+      session({
+        messages: [
+          {
+            role: 'user',
+            content: 'video',
+            timestamp: 10,
+            _videoFrames: [{ name: 'f', base64: 'img', timestampSeconds: 1 }],
+          },
+        ],
+      }),
+    );
+    const rows = db.saveMessagesBatch.mock.calls[0][0] as Array<Record<string, unknown>>;
+    expect(rows[0].attachments).toEqual(expect.stringContaining('videoFrames'));
+  });
+
   it('saveSession 对已存在消息的内容/Token 统计变化执行 upsert', async () => {
     db.getMessageIds.mockResolvedValueOnce(['s1_10_user_0']);
     const repo = new ChatDB();
@@ -136,7 +155,12 @@ describe('ChatDB 桌面端仓储', () => {
         images: JSON.stringify(['img']),
         tool_calls: JSON.stringify([{ type: 'function' }]),
         tool_name: null,
-        attachments: JSON.stringify({ files: [{ name: 'a' }], videos: [{ fileName: 'v' }], compressed: true }),
+        attachments: JSON.stringify({
+          files: [{ name: 'a' }],
+          videos: [{ fileName: 'v' }],
+          videoFrames: [{ name: 'f', base64: 'img', timestampSeconds: 1 }],
+          compressed: true,
+        }),
         eval_count: 1,
         prompt_eval_count: 2,
         total_duration: 3,
@@ -153,6 +177,7 @@ describe('ChatDB 桌面端仓储', () => {
       compressed: true,
       files: [{ name: 'a' }],
       _videos: [{ fileName: 'v' }],
+      _videoFrames: [{ name: 'f', base64: 'img', timestampSeconds: 1 }],
     });
   });
 
@@ -285,6 +310,7 @@ describe('ChatDB 桌面端仓储', () => {
             toolCalls: [{ type: 'function' }],
             files: [{ name: 'f' }],
             _videos: [{ fileName: 'v', frameCount: 1, duration: 2 }],
+            _videoFrames: [{ name: 'f', base64: 'img', timestampSeconds: 1 }],
             compressed: true,
             eval_count: 1,
             prompt_eval_count: 2,
@@ -305,6 +331,7 @@ describe('ChatDB 桌面端仓储', () => {
       prompt_eval_cached_count: 3,
       attachments: expect.stringContaining('videos'),
     });
+    expect(data.messages[0].attachments).toEqual(expect.stringContaining('videoFrames'));
   });
 
   it('设置读写透传', async () => {

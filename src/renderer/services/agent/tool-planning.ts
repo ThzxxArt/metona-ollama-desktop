@@ -154,10 +154,21 @@ export async function executeToolWithTimeout(
 }
 
 export function hasPathDependency(call: ToolCall, prevBatch: ToolCall[]): boolean {
+  // 命令执行可能读写任意工作区路径，无法从参数精确推断；始终独占批次串行执行。
+  if (call.function.name === 'run_command') {
+    if (prevBatch.length > 0) {
+      logInfo(`R27: 串行化(命令独占批次): run_command 排在 ${prevBatch.length} 个工具之后`);
+      return true;
+    }
+  }
   const callWritePaths = extractWritePaths(call);
   const callReadPaths = extractReadPaths(call);
 
   for (const prev of prevBatch) {
+    if (prev.function.name === 'run_command') {
+      logInfo(`R27: 串行化(命令独占批次): ${call.function.name} 等待 run_command`);
+      return true;
+    }
     const prevWritePaths = extractWritePaths(prev);
     const prevAffectedPaths = extractAffectedPaths(prev);
 
@@ -209,6 +220,8 @@ function extractReadPaths(call: ToolCall): string[] {
     case 'list_directory':
     case 'search_files':
       return getStringPaths(args.path);
+    case 'diff':
+      return [...getStringPaths(args.path1), ...getStringPaths(args.path2)];
     default:
       return [];
   }
@@ -246,6 +259,8 @@ function extractAffectedPaths(call: ToolCall): string[] {
     case 'list_directory':
     case 'search_files':
       return getStringPaths(args.path);
+    case 'diff':
+      return [...getStringPaths(args.path1), ...getStringPaths(args.path2)];
     case 'file_transfer':
       return getStringPaths(args.source);
     case 'compress':

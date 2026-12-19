@@ -520,6 +520,47 @@ describe('子代理生命周期', () => {
     expect(result).toMatchObject({ success: true, content: '子任务执行已中止', partial: true });
   });
 
+  it('主 Agent 已中止时不调用模型', async () => {
+    const mainAC = new AbortController();
+    mainAC.abort();
+    state.set(KEYS.ABORT_CONTROLLER, mainAC);
+    const chatStream = vi.fn(async () => {});
+    state.set(KEYS.API, makeApi(chatStream));
+    const result = await executeSubAgent('task', undefined, baseOptions());
+    expect(chatStream).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ success: true, content: '子任务执行已中止', partial: true });
+  });
+
+  it('高风险命令在确认模式下只确认一次', async () => {
+    let call = 0;
+    const chatStream = vi.fn(async (_params: any, onChunk: any) => {
+      call++;
+      if (call === 1) {
+        onChunk({
+          message: { tool_calls: [{ function: { name: 'run_command', arguments: { command: 'rm -rf tmp' } } }] },
+        });
+      } else {
+        onChunk({ message: { content: 'done' } });
+      }
+    });
+    state.set(KEYS.API, makeApi(chatStream));
+    const confirmHandler = vi.fn(async () => true);
+    const executeTool = vi.fn(async () => ({ success: true, content: 'ok' }));
+    const result = await executeSubAgent(
+      'task',
+      undefined,
+      baseOptions({
+        permission: 'full_write',
+        executeTool,
+        needsConfirmation: () => true,
+        confirmHandler,
+      }),
+    );
+    expect(result).toMatchObject({ success: true, content: 'done' });
+    expect(confirmHandler).toHaveBeenCalledTimes(1);
+    expect(executeTool).toHaveBeenCalledWith('run_command', { command: 'rm -rf tmp' });
+  });
+
   it('工具执行期间中止返回中止结果而不是最大轮次', async () => {
     const mainAC = new AbortController();
     state.set(KEYS.ABORT_CONTROLLER, mainAC);
